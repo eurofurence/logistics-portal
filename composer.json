@@ -41,7 +41,7 @@
         "njxqlus/filament-lightbox": "^3.0",
         "njxqlus/filament-progressbar": "^2.0",
         "parfaitementweb/filament-country-field": "^2.0",
-        "predis/predis": "^2.2",
+        "predis/predis": "^3.0",
         "pxlrbt/filament-spotlight": "^2.0",
         "salmanalmajali/jokes-widget": "^1.0",
         "sentry/sentry-laravel": "^4.15",
