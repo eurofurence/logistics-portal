@@ -454,10 +454,54 @@ test('login follows the current sona name and rejects ambiguous names', function
     ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'silver fox']), 'member')->create();
     $this->post(route('member-portal.authenticate'), ['login_id' => 'Silver Fox', 'password' => 'member-password-test'])
         ->assertSessionHasErrors('login_id');
+});
 
+test('password reset ignores deleted members with the same sona name', function (): void {
     Mail::fake();
-    $this->post(route('member-portal.request-reset'), ['login_id' => 'Silver Fox'])->assertSessionHasNoErrors();
+    $deleted = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'Silver Fox']), 'member')->create();
+    $active = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'silver fox']), 'member')->create();
+    $deleted->member->delete();
+
+    $this->post(route('member-portal.request-reset'), ['login_id' => '  SILVER FOX  '])
+        ->assertRedirect(route('member-portal.forgot-password'))->assertSessionHasNoErrors();
+
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === ClubMemberToken::RESET
+        && $mail->hasTo($active->member->email));
+    Mail::assertSentCount(1);
+    expect($active->tokens()->sole()->purpose)->toBe(ClubMemberToken::RESET)
+        ->and($deleted->tokens()->exists())->toBeFalse();
+});
+
+test('password reset asks for the account email when active sona names match', function (): void {
+    Mail::fake();
+    $first = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'Silver Fox']), 'member')->create();
+    $second = ClubMemberAccount::factory()->for(ClubMember::factory()->create([
+        'sona_name' => 'silver fox', 'email' => 'second@example.com',
+    ]), 'member')->create();
+    $url = route('member-portal.request-reset');
+    $form = route('member-portal.forgot-password');
+    $name = ['login_id' => 'Silver Fox'];
+
+    $this->from($form)->post($url, $name)
+        ->assertRedirect($form)->assertSessionHasErrors(['email' => __('member-portal.reset_email_required')]);
+    $this->get($form)->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('ClubMembers/Access')->where('errors.email', __('member-portal.reset_email_required')));
     Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_tokens', 0);
+
+    $this->post($url, [...$name, 'email' => 'unrelated@example.com'])
+        ->assertRedirect($form)->assertSessionHas('member_portal_status', __('member-portal.reset_requested'));
+    Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_tokens', 0);
+
+    $this->post($url, [...$name, 'email' => 'SECOND@example.com'])
+        ->assertRedirect($form)->assertSessionHasNoErrors();
+
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === ClubMemberToken::RESET
+        && $mail->hasTo('second@example.com'));
+    Mail::assertSentCount(1);
+    expect($second->tokens()->sole()->purpose)->toBe(ClubMemberToken::RESET)
+        ->and($first->tokens()->exists())->toBeFalse();
 });
 
 test('invitation permission and active membership control the Filament action', function (): void {

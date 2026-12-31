@@ -1,7 +1,7 @@
 <script setup>
 import { Link, useForm, usePage } from '@inertiajs/vue3'
 import axios from 'axios'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import PasswordStrength from './PasswordStrength.vue'
 import { requestPasskey, supportsPasskeys } from './passkeys'
 import PortalField from './PortalField.vue'
@@ -35,7 +35,14 @@ const form = useForm({
     password_confirmation: '',
     token: token.value,
     code: '',
+    ...(props.mode === 'forgot' ? { email: '' } : {}),
     ...(isRegistration.value ? profileValues() : {}),
+})
+
+const needsResetEmail = computed(() => props.mode === 'forgot' && Boolean(form.errors.email))
+
+watch(() => form.login_id, () => {
+    if (props.mode === 'forgot') form.reset('email').clearErrors('email')
 })
 
 const invalidToken = computed(() => missingToken.value || form.errors.token || (isRegistration.value && registrationStatus.value === 'invalid'))
@@ -97,7 +104,12 @@ function submit(event) {
 
     const url = props.mode === 'login' ? links.value.authenticate : links.value[props.mode]
 
-    form.post(url, { onFinish: () => form.reset('password', 'password_confirmation', 'code') })
+    form.post(url, {
+        onSuccess: () => {
+            if (props.mode === 'forgot') form.reset('email')
+        },
+        onFinish: () => form.reset('password', 'password_confirmation', 'code'),
+    })
 }
 
 async function signInWithPasskey() {
@@ -144,6 +156,10 @@ async function signInWithPasskey() {
                 <PortalField
                     v-if="needsId" id="login_id" v-model="form.login_id" :label="ui.login_id"
                     :error="form.errors.login_id" autocomplete="username" required
+                />
+                <PortalField
+                    v-if="needsResetEmail" id="email" v-model="form.email" :label="page.props.fields.email"
+                    :error="form.errors.email" type="email" autocomplete="email" required
                 />
                 <PortalField
                     v-if="props.mode === 'login' || setsPassword" id="password" v-model="form.password"

@@ -65,8 +65,17 @@ class ClubMemberPortalController extends Controller
 
     public function forgotPassword(Request $request): RedirectResponse
     {
-        $data = $request->validate(['login_id' => ['required', 'string', 'max:255']]);
-        SendClubMemberResetLink::dispatch(Str::lower($data['login_id']));
+        $data = $request->validate([
+            'login_id' => ['required', 'string', 'max:255'],
+            'email' => ['nullable', 'string', 'email', 'max:255'],
+        ]);
+        $email = $data['email'] ?? null;
+
+        if ($email === null && $this->portal->requiresResetEmail($data['login_id'])) {
+            throw ValidationException::withMessages(['email' => __('member-portal.reset_email_required')]);
+        }
+
+        SendClubMemberResetLink::dispatch($data['login_id'], $email);
 
         return to_route('member-portal.forgot-password')->with('member_portal_status', __('member-portal.reset_requested'));
     }
