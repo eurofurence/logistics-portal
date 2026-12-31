@@ -21,16 +21,19 @@ use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Livewire\Livewire;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 
 beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('app'));
@@ -255,6 +258,33 @@ test('the member list sends invitations and only the latest link can register a 
         ->where('profile.birth_date', '2000-02-29'));
 });
 
+test('a rejected confirmation email preserves the registration and logs the SMTP code', function (): void {
+    Mail::fake();
+    Log::spy();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    Livewire::test(ListClubMembers::class)->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    Mail::shouldReceive('to')->once()->with('new@example.com')
+        ->andThrow(new UnexpectedResponseException('Test SMTP rejection', 550));
+
+    $this->post(route('member-portal.registration.redeem'), [
+        'token' => $secret,
+        'sona_name' => 'New Fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ])->assertRedirect(route('member-portal.login'))
+        ->assertSessionHas('member_portal_status', __('member-portal.registration_confirmation_failed'));
+
+    $this->assertDatabaseCount('club_member_accounts', 1);
+    $this->assertDatabaseCount('club_member_invitations', 0);
+    Log::shouldHaveReceived('warning')->once()->with('Club member registration email delivery failed', [
+        'purpose' => 'registration-confirmed',
+        'exception' => UnexpectedResponseException::class,
+        'smtp_code' => 550,
+    ]);
+});
+
 test('creating members and sending portal invitations both require permission to invite from the member list', function (string $permission): void {
     Mail::fake();
     $this->actingAs(memberPortalStaff(['view-any', 'view', $permission]));
@@ -289,15 +319,22 @@ test('an invitation cannot register a duplicate sona name or be redeemed after e
     Mail::assertSentCount(1);
 });
 
-test('a failed resend leaves the last delivered registration link usable', function (): void {
+test('a failed resend leaves the last delivered registration link usable and reports matching deleted members', function (?string $deletedMemberEmail, ?string $hint): void {
     $mail = Mail::fake();
+    if ($deletedMemberEmail !== null) {
+        ClubMember::factory()->create(['email' => $deletedMemberEmail, 'deleted_at' => now()]);
+    }
     $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
     $list = Livewire::test(ListClubMembers::class);
     $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
     $secret = lastMemberPortalLink('registration');
 
     Mail::shouldReceive('to')->once()->with('new@example.com')->andThrow(new RuntimeException('Mail delivery failed'));
-    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified(__('members.mail_failed'));
+    $notification = FilamentNotification::make()->title(__('members.mail_failed'))->danger();
+    if ($hint !== null) {
+        $notification->body(__($hint));
+    }
+    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified($notification);
 
     Mail::swap($mail);
     $this->post(route('member-portal.registration.redeem'), [
@@ -308,8 +345,12 @@ test('a failed resend leaves the last delivered registration link usable', funct
     ])->assertRedirect(route('member-portal.login'));
 
     Mail::assertSentCount(2);
-    $this->assertDatabaseCount('club_members', 1);
-});
+    expect(ClubMember::query()->count())->toBe(1);
+})->with([
+    'no deleted member' => [null, null],
+    'different address in the recycle bin' => ['other@example.com', null],
+    'matching address in the recycle bin' => ['NEW@example.com', 'member-portal.invitation_deleted_member_hint'],
+]);
 
 test('staff can invite two distinct accounts with the same address and only the latest link activates a member', function (): void {
     Mail::fake();

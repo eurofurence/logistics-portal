@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Throwable;
 
 class ClubMemberRegistration
@@ -46,6 +47,14 @@ class ClubMemberRegistration
     public function checkInvitation(#[SensitiveParameter] string $secret): void
     {
         $this->invitationEmailDigest(hash('sha256', $secret));
+    }
+
+    public function hasDeletedMemberWithEmail(string $email): bool
+    {
+        $normalizedEmail = Str::lower(trim($email));
+
+        return ClubMember::onlyTrashed()->select(['id', 'email'])->lazyById()
+            ->contains(fn (ClubMember $member): bool => Str::lower(trim($member->email ?? '')) === $normalizedEmail);
     }
 
     /** @param array<string, string|null> $profile */
@@ -125,6 +134,7 @@ class ClubMemberRegistration
             Log::warning('Club member registration email delivery failed', [
                 'purpose' => $mail->purpose,
                 'exception' => $exception::class,
+                'smtp_code' => $exception instanceof UnexpectedResponseException ? $exception->getCode() : null,
             ]);
 
             return false;

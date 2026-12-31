@@ -32,7 +32,13 @@ class ListClubMembers extends ListRecords
                     try {
                         $registration->invite($data['email'], auth()->user());
                     } catch (ValidationException $exception) {
-                        Notification::make()->title($exception->getMessage())->danger()->send();
+                        $notification = Notification::make()->title($exception->getMessage())->danger();
+
+                        if ($registration->hasDeletedMemberWithEmail($data['email'])) {
+                            $notification->body(__('member-portal.invitation_deleted_member_hint'));
+                        }
+
+                        $notification->send();
                         $action->halt();
                     }
 

@@ -59,14 +59,14 @@ onUnmounted(() => systemTheme.removeEventListener('change', applyAppearance))
     <div class="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 antialiased">
         <Head :title="title + ' · ' + ui.portal" />
 
-        <header class="border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+        <header class="portal-header border-b border-slate-600 bg-slate-700 dark:border-slate-700 dark:bg-slate-900">
             <div class="mx-auto flex min-h-20 max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-4 sm:px-8">
                 <div class="flex min-w-0 items-center gap-3">
                     <img :src="page.props.logo" alt="" class="h-11 max-w-36 object-contain">
-                    <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ ui.portal }}</span>
+                    <span class="text-sm font-semibold text-slate-100">{{ ui.portal }}</span>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
-                    <label class="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    <label class="text-xs font-medium text-slate-200 dark:text-slate-400">
                         <span class="flex items-center gap-1.5">
                             <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="m10.5 21 5.25-11.25L21 21m-9-3h7.5M3 5.621a48.474 48.474 0 0 1 6-.371m0 0c1.12 0 2.233.038 3.334.114M9 5.25V3m3.334 2.364C11.176 10.658 7.69 15.08 3 17.502m9.334-12.138c.896.061 1.785.147 2.666.257m-4.589 8.495a18.023 18.023 0 0 1-3.827-5.802" />
@@ -77,7 +77,7 @@ onUnmounted(() => systemTheme.removeEventListener('change', applyAppearance))
                             <option v-for="(label, locale) in page.props.locales" :key="locale" :value="locale">{{ label }}</option>
                         </select>
                     </label>
-                    <label class="text-xs font-medium text-slate-600 dark:text-slate-400">
+                    <label class="text-xs font-medium text-slate-200 dark:text-slate-400">
                         <span class="flex items-center gap-1.5">
                             <svg class="size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
                                 <path v-if="appearance === 'light'" stroke-linecap="round" stroke-linejoin="round" d="M12 3v2.25m6.364.386-1.591 1.591M21 12h-2.25m-.386 6.364-1.591-1.591M12 18.75V21m-4.773-4.227-1.591 1.591M5.25 12H3m4.227-4.773L5.636 5.636M15.75 12a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0Z" />

@@ -108,6 +108,7 @@ return [
     'open_member' => 'Open member',
     'invite_new_member' => 'Invite a new member',
     'invite_new_member_description' => 'Sending another invitation to the same address invalidates the previous registration link.',
+    'invitation_deleted_member_hint' => 'A deleted member also has this email address. To invite the same member again, restore the record from the recycle bin.',
     'send_registration_invitation' => 'Send invitation',
     'registration_completed' => 'Your registration is complete. You can now sign in.',
     'registration_confirmation_failed' => 'Your registration is complete. The confirmation email could not be sent. You can now sign in.',

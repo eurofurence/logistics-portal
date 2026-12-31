@@ -109,6 +109,7 @@ return [
     'open_member' => 'Mitglied öffnen',
     'invite_new_member' => 'Neues Mitglied einladen',
     'invite_new_member_description' => 'Ein erneuter Versand an dieselbe E-Mail-Adresse macht den bisherigen Registrierungslink ungültig.',
+    'invitation_deleted_member_hint' => 'Zu dieser E-Mail-Adresse gibt es außerdem einen gelöschten Mitgliedseintrag. Wenn du dasselbe Mitglied erneut einladen möchtest, stelle den Eintrag im Papierkorb wieder her.',
     'send_registration_invitation' => 'Einladung senden',
     'registration_completed' => 'Deine Registrierung ist abgeschlossen. Du kannst dich jetzt anmelden.',
     'registration_confirmation_failed' => 'Deine Registrierung ist abgeschlossen. Die Bestätigungs-E-Mail konnte nicht gesendet werden. Du kannst dich jetzt anmelden.',
