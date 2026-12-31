@@ -6,6 +6,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 defineProps({
     title: { type: String, required: true },
     wide: Boolean,
+    showsRequiredFields: Boolean,
 })
 
 const page = usePage()
@@ -102,6 +103,7 @@ onUnmounted(() => systemTheme.removeEventListener('change', applyAppearance))
             <p v-if="page.props.status" role="status" class="mb-5 rounded-lg border border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950 px-4 py-3 text-sm text-teal-950 dark:text-teal-100">
                 {{ page.props.status }}
             </p>
+            <p v-if="showsRequiredFields" class="mb-4 text-sm text-slate-600 dark:text-slate-400">{{ ui.required_fields }}</p>
             <slot />
         </main>
     </div>

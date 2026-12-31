@@ -7,6 +7,7 @@ use App\Models\ClubMember;
 use App\Models\User;
 use App\Settings\GeneralSettings;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -42,15 +43,16 @@ class ClubMemberRegistration
         });
     }
 
+    public function checkInvitation(#[SensitiveParameter] string $secret): void
+    {
+        $this->invitationEmailDigest(hash('sha256', $secret));
+    }
+
     /** @param array<string, string|null> $profile */
     public function register(#[SensitiveParameter] string $secret, #[SensitiveParameter] string $password, array $profile): ClubMember
     {
         $digest = hash('sha256', $secret);
-        $emailDigest = DB::table('club_member_invitations')->where('digest', $digest)->value('email_digest');
-
-        if ($emailDigest === null) {
-            throw ValidationException::withMessages(['token' => __('member-portal.invalid_token')]);
-        }
+        $emailDigest = $this->invitationEmailDigest($digest);
 
         $name = Str::lower(trim($profile['sona_name']));
         $lockKey = 'club-member-registration:'.hash_hmac('sha256', $name, config('app.key'));
@@ -59,7 +61,7 @@ class ClubMemberRegistration
             return Cache::lock($lockKey, 30)->block(5, function () use ($emailDigest, $digest, $password, $profile, $name): ClubMember {
                 return DB::transaction(function () use ($emailDigest, $digest, $password, $profile, $name): ClubMember {
                     $invitations = DB::table('club_member_invitations')->where('email_digest', $emailDigest);
-                    $invitation = (clone $invitations)->where('expires_at', '>', now())->lockForUpdate()->first();
+                    $invitation = $this->activeInvitations()->where('email_digest', $emailDigest)->lockForUpdate()->first();
 
                     if ($invitation === null || ! hash_equals($invitation->digest, $digest)) {
                         throw ValidationException::withMessages(['token' => __('member-portal.invalid_token')]);
@@ -86,6 +88,22 @@ class ClubMemberRegistration
         } catch (LockTimeoutException) {
             throw ValidationException::withMessages(['sona_name' => __('member-portal.registration_busy')]);
         }
+    }
+
+    private function invitationEmailDigest(string $digest): string
+    {
+        $emailDigest = $this->activeInvitations()->where('digest', $digest)->value('email_digest');
+
+        if ($emailDigest === null) {
+            throw ValidationException::withMessages(['token' => __('member-portal.invalid_token')]);
+        }
+
+        return $emailDigest;
+    }
+
+    private function activeInvitations(): Builder
+    {
+        return DB::table('club_member_invitations')->where('expires_at', '>', now());
     }
 
     public function sendConfirmation(ClubMember $member): bool

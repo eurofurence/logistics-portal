@@ -6,6 +6,7 @@ defineProps({
     error: { type: String, default: null },
     type: { type: String, default: 'text' },
     autocomplete: { type: String, default: null },
+    placeholder: { type: String, default: null },
     options: { type: Object, default: null },
     required: Boolean,
 })
@@ -15,7 +16,9 @@ const emit = defineEmits(['update:modelValue'])
 
 <template>
     <div>
-        <label :for="id" class="block text-sm font-medium text-slate-700 dark:text-slate-200">{{ label }}</label>
+        <label :for="id" class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+            {{ label }}<span v-if="required" aria-hidden="true" class="ml-1 text-red-700 dark:text-red-300">*</span>
+        </label>
         <select
             v-if="options"
             :id="id"
@@ -38,6 +41,7 @@ const emit = defineEmits(['update:modelValue'])
             :value="modelValue ?? ''"
             :type="type"
             :autocomplete="autocomplete"
+            :placeholder="placeholder"
             :required="required"
             :aria-invalid="Boolean(error)"
             :aria-describedby="error ? id + '-error' : undefined"

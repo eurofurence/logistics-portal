@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BrandLogoController;
 use App\Http\Controllers\ClubMemberFileController;
 use App\Http\Controllers\ClubMemberPortalController;
+use App\Http\Controllers\ClubMemberSecurityController;
 use App\Http\Controllers\OrderArticleImageController;
 use App\Http\Controllers\PasskeyLoginController;
 use App\Http\Controllers\PasskeyOptionsController;
@@ -31,10 +32,18 @@ Route::prefix('members')->name('member-portal.')
         Route::redirect('/', '/members/profile')->name('start');
         Route::post('locale', 'updateLocale')->name('locale.update');
         Route::get('login', 'showLogin')->name('login');
-        Route::post('login', 'login')->middleware('throttle:member-portal-login')->name('authenticate');
+        Route::post('login', 'login')->middleware('throttle:member-portal-login')->block()->name('authenticate');
+        Route::get('challenge', [ClubMemberSecurityController::class, 'showChallenge'])->name('challenge');
+        Route::post('challenge', [ClubMemberSecurityController::class, 'challenge'])
+            ->middleware('throttle:member-portal-challenge')->block()->name('challenge.verify');
+        Route::post('passkey/options', [ClubMemberSecurityController::class, 'passkeyLoginOptions'])
+            ->middleware('throttle:member-portal-token')->block()->name('passkey.options');
+        Route::post('passkey/login', [ClubMemberSecurityController::class, 'passkeyLogin'])
+            ->middleware('throttle:member-portal-token')->block()->name('passkey.login');
         Route::get('forgot-password', 'showForgotPassword')->name('forgot-password');
         Route::post('forgot-password', 'forgotPassword')->middleware('throttle:member-portal-reset')->name('request-reset');
         Route::get('register', 'showRegistration')->name('registration');
+        Route::post('register/check', 'checkRegistration')->middleware('throttle:member-portal-token')->name('registration.check');
         Route::post('register', 'register')->middleware('throttle:member-portal-token')->name('registration.redeem');
 
         foreach ([
@@ -43,7 +52,7 @@ Route::prefix('members')->name('member-portal.')
             ClubMemberToken::EMAIL_CHANGE => 'confirm-email',
         ] as $purpose => $path) {
             Route::get($path, 'showTokenForm')->defaults('purpose', $purpose)->name($purpose);
-            Route::post($path, 'redeemToken')->defaults('purpose', $purpose)->name($purpose.'.redeem')->middleware('throttle:member-portal-token');
+            Route::post($path, 'redeemToken')->defaults('purpose', $purpose)->name($purpose.'.redeem')->middleware('throttle:member-portal-token')->block();
         }
 
         Route::middleware(EnsureClubMemberAccess::class)->group(function (): void {
@@ -51,7 +60,16 @@ Route::prefix('members')->name('member-portal.')
             Route::patch('profile', 'updateProfile')->name('profile.update');
             Route::patch('profile/email', 'updateEmail')->middleware('throttle:member-portal-security')->name('email.update');
             Route::patch('profile/password', 'updatePassword')->middleware('throttle:member-portal-security')->name('password.update');
-            Route::post('logout', 'logout')->name('logout');
+            Route::post('logout', 'logout')->block()->name('logout');
+
+            Route::prefix('profile/security')->name('security.')->middleware('throttle:member-portal-authentication-settings')->group(function (): void {
+                Route::post('passkeys/options', [ClubMemberSecurityController::class, 'passkeyRegistrationOptions'])->block()->name('passkeys.options');
+                Route::post('passkeys', [ClubMemberSecurityController::class, 'storePasskey'])->block()->name('passkeys.store');
+                Route::delete('passkeys/{passkey}', [ClubMemberSecurityController::class, 'destroyPasskey'])->whereNumber('passkey')->block()->name('passkeys.destroy');
+                Route::post('authenticator/setup', [ClubMemberSecurityController::class, 'startAuthenticator'])->block()->name('authenticator.setup');
+                Route::post('authenticator', [ClubMemberSecurityController::class, 'enableAuthenticator'])->block()->name('authenticator.enable');
+                Route::delete('authenticator', [ClubMemberSecurityController::class, 'disableAuthenticator'])->block()->name('authenticator.disable');
+            });
         });
     });
 

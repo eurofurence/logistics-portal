@@ -32,14 +32,24 @@ class ClubMemberPortal
         return DB::transaction(function () use ($candidate, $guard, $loginId, $password): ?ClubMemberAccount {
             $member = $candidate === null ? null : ClubMember::query()->lockForUpdate()->find($candidate->club_member_id);
 
-            if ($candidate === null || ! $guard->attemptWhen(['login_id' => $candidate->login_id, 'password' => $password],
-                fn (ClubMemberAccount $account): bool => $member?->canUsePortal()
-                    && Str::lower(trim($member->sona_name)) === Str::lower(trim($loginId))
-                    && $member->id === $account->club_member_id)) {
+            if ($candidate === null) {
                 return null;
             }
 
-            return $guard->user();
+            $verifiedAccount = null;
+            $guard->attemptWhen(['login_id' => $candidate->login_id, 'password' => $password],
+                function (ClubMemberAccount $account) use ($member, $loginId, &$verifiedAccount): bool {
+                    if (! $member?->canUsePortal() || $member->id !== $account->club_member_id
+                        || Str::lower(trim($member->sona_name)) !== Str::lower(trim($loginId))) {
+                        return false;
+                    }
+
+                    $verifiedAccount = $account;
+
+                    return $account->getAppAuthenticationSecret() === null;
+                });
+
+            return $verifiedAccount;
         });
     }
 

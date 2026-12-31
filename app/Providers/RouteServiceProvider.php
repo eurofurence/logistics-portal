@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Models\ClubMemberAccount;
+use App\Services\ClubMemberAuthentication;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
 use Illuminate\Http\Request;
@@ -39,6 +41,12 @@ class RouteServiceProvider extends ServiceProvider
         ]);
         RateLimiter::for('member-portal-token', fn (Request $request): Limit => Limit::perMinute(10)->by($request->ip()));
         RateLimiter::for('member-portal-security', fn (Request $request): Limit => Limit::perMinute(5)->by($request->ip()));
+        RateLimiter::for('member-portal-challenge', fn (Request $request): array => [
+            Limit::perMinute(20)->by($request->ip()),
+            Limit::perMinute(5)->by((string) $request->session()->get(ClubMemberAuthentication::LOGIN_CHALLENGE.'.account_id', $request->ip())),
+        ]);
+        RateLimiter::for('member-portal-authentication-settings', fn (Request $request): Limit => Limit::perMinute(12)
+            ->by((string) ($request->user(ClubMemberAccount::GUARD)?->getAuthIdentifier() ?? $request->ip())));
 
         $this->routes(function () {
             Route::middleware('api')

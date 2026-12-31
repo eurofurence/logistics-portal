@@ -1,5 +1,6 @@
 <?php
 
+use App\Actions\FindClubMemberPasskey;
 use App\Filament\Admin\Pages\ManageTheme;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
@@ -10,6 +11,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
+use App\Models\ClubMemberPasskey;
 use App\Models\ClubMemberToken;
 use App\Models\Permission;
 use App\Models\Role;
@@ -17,6 +19,7 @@ use App\Models\User;
 use App\Notifications\ClubMemberProfileChanged;
 use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Facades\Filament;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -52,6 +55,80 @@ function lastMemberPortalLink(string $purpose): string
 
     return Str::after($mail->url, '#token=');
 }
+
+test('members confirm authenticator setup and can sign in using a single-use recovery code', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $credentials = ['login_id' => $account->member->sona_name, 'password' => 'member-password-test'];
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.profile'));
+
+    $setup = $this->postJson(route('member-portal.security.authenticator.setup'), ['current_password' => 'member-password-test'])
+        ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json();
+    expect($setup['qr'])->toStartWith('data:image/');
+    expect($account->refresh()->getAppAuthenticationSecret())->toBeNull();
+    $code = AppAuthentication::make()->getCurrentCode($account, $setup['secret']);
+    $codes = $this->postJson(route('member-portal.security.authenticator.enable'), ['code' => $code])->assertOk()->json('codes');
+    expect($codes)->not->toBeEmpty();
+    expect($account->refresh()->getAppAuthenticationSecret())->toBe($setup['secret']);
+    expect($account->getRawOriginal('app_authentication_secret'))->not->toBe($setup['secret']);
+    expect($account->getAppAuthenticationRecoveryCodes())->not->toContain($codes[0]);
+
+    $this->post(route('member-portal.logout'));
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.challenge'));
+    $this->assertGuest(ClubMemberAccount::GUARD);
+    $this->get(route('member-portal.profile'))->assertRedirect(route('member-portal.login'));
+    $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($account, ClubMemberAccount::GUARD);
+    $this->post(route('member-portal.logout'));
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.challenge'));
+    $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertSessionHasErrors('code');
+    $this->assertGuest(ClubMemberAccount::GUARD);
+});
+
+test('a verified passkey still requires an enabled authenticator before granting member access', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $authentication = AppAuthentication::make();
+    $account->saveAppAuthenticationSecret($authentication->generateSecret());
+    $passkey = ClubMemberPasskey::factory()->for($account, 'authenticatable')->create();
+    $credential = '{"id":"test-credential"}';
+
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])->assertUnprocessable();
+    $this->postJson(route('member-portal.passkey.options'))->assertOk()->assertJsonPath('userVerification', 'required');
+    $this->mock(FindClubMemberPasskey::class)->shouldReceive('execute')->once()->andReturn($passkey);
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])
+        ->assertOk()->assertJsonPath('redirect', route('member-portal.challenge'));
+    $this->assertGuest(ClubMemberAccount::GUARD);
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])->assertUnprocessable();
+
+    $this->post(route('member-portal.challenge.verify'), ['code' => $authentication->getCurrentCode($account)])
+        ->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($account, ClubMemberAccount::GUARD);
+});
+
+test('passkey setup requires the current password and removal is limited to the member’s own credentials', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $ownPasskey = ClubMemberPasskey::factory()->for($account, 'authenticatable')->create();
+    expect($ownPasskey->refresh()->credential_id)->toBe(ClubMemberPasskey::encodeCredentialId($ownPasskey->data->publicKeyCredentialId));
+    $otherAccount = ClubMemberAccount::factory()->create();
+    $otherPasskey = ClubMemberPasskey::factory()->for($otherAccount, 'authenticatable')->create();
+    $this->post(route('member-portal.authenticate'), [
+        'login_id' => $account->member->sona_name,
+        'password' => 'member-password-test',
+    ])->assertRedirect(route('member-portal.profile'));
+
+    $options = route('member-portal.security.passkeys.options');
+    $this->postJson($options, ['current_password' => 'incorrect'])->assertUnprocessable()->assertJsonValidationErrors('current_password');
+    $this->postJson($options, ['current_password' => 'member-password-test'])->assertOk()
+        ->assertJsonPath('user.name', $account->member->sona_name)
+        ->assertJsonPath('authenticatorSelection.userVerification', 'required');
+    $this->postJson(route('member-portal.security.passkeys.store'), ['name' => 'Invalid', 'credential' => '{}'])
+        ->assertUnprocessable()->assertJsonValidationErrors('credential');
+    $this->deleteJson(route('member-portal.security.passkeys.destroy', $otherPasskey), ['current_password' => 'member-password-test'])
+        ->assertNotFound();
+    $this->deleteJson(route('member-portal.security.passkeys.destroy', $ownPasskey), ['current_password' => 'member-password-test'])
+        ->assertOk();
+    $this->assertModelMissing($ownPasskey);
+    $this->assertModelExists($otherPasskey);
+});
 
 test('member language selection persists across portal pages and validates supported languages', function (): void {
     $previousLocale = app()->getLocale();
@@ -134,11 +211,17 @@ test('the member list sends invitations and only the latest link can register a 
     $this->get(route('member-portal.registration'))->assertInertia(fn (AssertableInertia $page) => $page
         ->component('ClubMembers/Access')->where('mode', 'registration')->missing('auth'));
 
+    $check = route('member-portal.registration.check');
+    $this->postJson($check, ['token' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->postJson($check, ['token' => $obsolete])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->postJson($check, ['token' => $secret])->assertNoContent();
+
     $registration = route('member-portal.registration.redeem');
     $profile = [
         'sona_name' => 'Silver Fox',
         'first_name' => 'Alex',
         'city' => 'Berlin',
+        'birth_date' => '29.02.2000',
         'email' => 'different@example.com',
         'joined_at' => '2000-01-01',
         'password' => 'new-member-password',
@@ -147,6 +230,7 @@ test('the member list sends invitations and only the latest link can register a 
 
     $this->post($registration, ['token' => $obsolete, ...$profile])->assertSessionHasErrors('token');
     $this->post($registration, ['token' => $secret, ...$profile, 'password_confirmation' => 'wrong'])->assertSessionHasErrors('password');
+    $this->post($registration, ['token' => $secret, ...$profile, 'birth_date' => '31.02.2000'])->assertSessionHasErrors('birth_date');
     $this->assertDatabaseCount('club_members', 0);
 
     $this->post($registration, ['token' => $secret, ...$profile])->assertRedirect(route('member-portal.login'));
@@ -154,8 +238,10 @@ test('the member list sends invitations and only the latest link can register a 
     expect($member->email)->toBe('new.member@example.com')
         ->and($member->first_name)->toBe('Alex')
         ->and($member->city)->toBe('Berlin')
+        ->and($member->birth_date?->toDateString())->toBe('2000-02-29')
         ->and($member->canUsePortal())->toBeTrue();
 
+    $this->postJson($check, ['token' => $secret])->assertUnprocessable()->assertJsonValidationErrors('token');
     $this->post($registration, ['token' => $secret, ...$profile])->assertSessionHasErrors('token');
     $this->assertDatabaseCount('club_member_invitations', 0);
     Mail::assertSentCount(3);
@@ -165,6 +251,8 @@ test('the member list sends invitations and only the latest link can register a 
     $this->post(route('member-portal.authenticate'), ['login_id' => 'Silver Fox', 'password' => $profile['password']])
         ->assertRedirect(route('member-portal.profile'));
     $this->assertAuthenticatedAs($member->portalAccount, ClubMemberAccount::GUARD);
+    $this->get(route('member-portal.profile'))->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('profile.birth_date', '2000-02-29'));
 });
 
 test('creating members and sending portal invitations both require permission to invite from the member list', function (string $permission): void {
@@ -194,6 +282,8 @@ test('an invitation cannot register a duplicate sona name or be redeemed after e
     $this->post($registration, $data)->assertSessionHasErrors('sona_name');
 
     $this->travel(48)->hours();
+    $this->postJson(route('member-portal.registration.check'), ['token' => $data['token']])
+        ->assertUnprocessable()->assertJsonValidationErrors('token');
     $this->post($registration, [...$data, 'sona_name' => 'New Fox'])->assertSessionHasErrors('token');
     $this->assertDatabaseCount('club_members', 1);
     Mail::assertSentCount(1);
@@ -389,7 +479,9 @@ test('a member can edit only their own profile and managers receive one notifica
         ->and($change->getRawOriginal('new_value'))->not->toBe('Updated first');
 
     foreach ([$direct, $viaRole, $master] as $recipient) {
-        Notification::assertSentTo($recipient, ClubMemberProfileChanged::class, function (ClubMemberProfileChanged $notice, array $channels) use ($member): bool {
+        Notification::assertSentTo($recipient, ClubMemberProfileChanged::class, function (ClubMemberProfileChanged $notice, array $channels) use ($member, $recipient): bool {
+            expect($notice->toMail($recipient)->subject)->toContain($member->sona_name);
+
             return $notice->memberId === $member->id && $notice->fields === ['first_name', 'city'] && $channels === ['database', 'mail'];
         });
     }

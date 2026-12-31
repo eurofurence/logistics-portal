@@ -8,6 +8,7 @@ use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
 use App\Models\ClubMemberToken;
 use App\Services\ApplicationTime;
+use App\Services\ClubMemberAuthentication;
 use App\Services\ClubMemberPortal;
 use App\Services\ClubMemberRegistration;
 use Closure;
@@ -42,7 +43,7 @@ class ClubMemberPortalController extends Controller
         return response()->json(['locale' => $data['locale']]);
     }
 
-    public function login(Request $request): RedirectResponse
+    public function login(Request $request, ClubMemberAuthentication $authentication): RedirectResponse
     {
         $data = $request->validate([
             'login_id' => ['required', 'string', 'max:255'],
@@ -54,9 +55,7 @@ class ClubMemberPortalController extends Controller
             throw ValidationException::withMessages(['login_id' => __('member-portal.invalid_credentials')]);
         }
 
-        $request->session()->put(ClubMemberAccount::SESSION_VERSION, $account->session_version);
-
-        return to_route('member-portal.profile');
+        return $authentication->start($request, $account, alreadyAuthenticated: true);
     }
 
     public function showForgotPassword(): Response
@@ -85,13 +84,29 @@ class ClubMemberPortalController extends Controller
         return Inertia::render('ClubMembers/Access', ['mode' => 'registration', 'countries' => $countries]);
     }
 
+    public function checkRegistration(Request $request, ClubMemberRegistration $registration): HttpResponse
+    {
+        $data = $request->validate(['token' => $this->tokenRules()]);
+        $registration->checkInvitation($data['token']);
+
+        return response()->noContent();
+    }
+
     public function register(Request $request, ClubMemberRegistration $registration): RedirectResponse
     {
+        $birthDate = $request->input('birth_date');
+
+        if (is_string($birthDate) && preg_match('/\A([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})\z/', $birthDate, $dateParts) === 1) {
+            $request->merge(['birth_date' => sprintf('%s-%02d-%02d', $dateParts[3], (int) $dateParts[2], (int) $dateParts[1])]);
+        }
+
         $data = $request->validate([
             'token' => $this->tokenRules(),
             'password' => $this->newPasswordRules(),
             ...$this->profileRules(),
             'sona_name' => ['required', 'string', 'max:255'],
+        ], [
+            'birth_date.date_format' => __('member-portal.invalid_birth_date'),
         ]);
         $member = $registration->register($data['token'], $data['password'], Arr::only($data, ClubMember::PROFILE_FIELDS));
         $confirmed = $registration->sendConfirmation($member);
@@ -100,7 +115,7 @@ class ClubMemberPortalController extends Controller
             ? 'member-portal.registration_completed' : 'member-portal.registration_confirmation_failed'));
     }
 
-    public function redeemToken(Request $request): HttpResponse
+    public function redeemToken(Request $request, ClubMemberAuthentication $authentication): HttpResponse
     {
         $purpose = $request->route('purpose');
         $tokenRules = $this->tokenRules();
@@ -118,10 +133,7 @@ class ClubMemberPortalController extends Controller
         $guard = Auth::guard(ClubMemberAccount::GUARD);
 
         if ($purpose === ClubMemberToken::ACTIVATION) {
-            $guard->login($account);
-            $request->session()->put(ClubMemberAccount::SESSION_VERSION, $account->session_version);
-
-            return Inertia::location(route('member-portal.profile', absolute: false));
+            return Inertia::location($authentication->start($request, $account)->getTargetUrl());
         }
 
         if ($guard->id() === $account->id) {
@@ -154,6 +166,14 @@ class ClubMemberPortalController extends Controller
             'membershipStatus' => __('members.'.$member->membershipStatus()),
             'pendingEmail' => $pendingEmail?->destination,
             'countries' => $countries,
+            'hasAuthenticator' => $account->getAppAuthenticationSecret() !== null,
+            'passkeys' => $account->passkeys()->orderBy('id')->get(['id', 'name'])->toArray(),
+            'securityLinks' => [
+                'passkeyOptions' => route('member-portal.security.passkeys.options', absolute: false),
+                'passkeys' => route('member-portal.security.passkeys.store', absolute: false),
+                'authenticatorSetup' => route('member-portal.security.authenticator.setup', absolute: false),
+                'authenticator' => route('member-portal.security.authenticator.enable', absolute: false),
+            ],
         ]);
     }
 
@@ -236,13 +256,13 @@ class ClubMemberPortalController extends Controller
     /** @return list<string|Password|Closure> */
     private function newPasswordRules(): array
     {
-        return ['required', 'string', 'confirmed', Password::min(12), $this->passwordLength()];
+        return ['required', 'string', 'confirmed', Password::min(ClubMemberAccount::PASSWORD_MIN_LENGTH), $this->passwordLength()];
     }
 
     private function passwordLength(): Closure
     {
         return function (string $attribute, mixed $password, Closure $fail): void {
-            if (is_string($password) && (strlen($password) > 72 || str_contains($password, "\0"))) {
+            if (is_string($password) && (strlen($password) > ClubMemberAccount::PASSWORD_MAX_BYTES || str_contains($password, "\0"))) {
                 $fail(__('member-portal.password_length'));
             }
         };
