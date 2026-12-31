@@ -5,6 +5,7 @@ namespace App\Filament\App\Resources\Orders\Tables;
 use App\Exports\CsvExport;
 use App\Exports\MetroExport;
 use App\Exports\OrderStandardExport;
+use App\Filament\App\Resources\Orders\Actions\ApproveOrder;
 use App\Models\Department;
 use App\Models\Order;
 use App\Models\OrderEvent;
@@ -738,26 +739,8 @@ class OrdersTable
             ], layout: FiltersLayout::Modal)
             ->filtersFormColumns(3)
             ->recordActions([
-                Action::make('approve')
-                    ->label(__('general.approve'))
-                    ->action(function (Model $record): void {
-                        if ($record->approve() == true) {
-                            Notification::make()
-                                ->body(__('general.approved'))
-                                ->success()
-                                ->icon('heroicon-o-check')
-                                ->iconColor('success')
-                                ->send();
-                        }
-                    })
-                    ->icon('heroicon-o-check')
-                    ->size(Size::ExtraLarge)
-                    ->requiresConfirmation()
-                    ->color(Color::Green)
-                    ->modalHeading(__('general.approve_order'))
-                    ->modalIcon('heroicon-o-check')
-                    ->modalDescription(__('general.approve_order_description'))
-                    ->visible(fn (Model $record): bool => $record->canBeApproved()),
+                ApproveOrder::make()
+                    ->size(Size::ExtraLarge),
                 Action::make('decline')
                     ->label('')
                     ->action(function (Model $record): void {

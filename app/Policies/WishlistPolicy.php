@@ -9,7 +9,10 @@ class WishlistPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->can('manage-all-Wishlist') || ($user->checkPermissionTo('view-any-Wishlist') && $user->checkPermissionTo('view-Wishlist'));
+        return $user->can('manage-all-Wishlist') || (
+            ($user->checkPermissionTo('view-any-Wishlist') || $user->hasAnyDepartmentRoleWithPermissionTo('view-any-Wishlist'))
+            && ($user->checkPermissionTo('view-Wishlist') || $user->hasAnyDepartmentRoleWithPermissionTo('view-Wishlist'))
+        );
     }
 
     public function view(User $user, Wishlist $wishlist): bool

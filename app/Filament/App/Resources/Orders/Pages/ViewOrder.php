@@ -2,6 +2,7 @@
 
 namespace App\Filament\App\Resources\Orders\Pages;
 
+use App\Filament\App\Resources\Orders\Actions\ApproveOrder;
 use App\Filament\App\Resources\Orders\OrderResource;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
@@ -14,6 +15,12 @@ class ViewOrder extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            ApproveOrder::make()
+                ->label(__('general.approve_order'))
+                ->after(function (): void {
+                    $this->getRecord()->refresh();
+                    $this->refreshFormData(['status']);
+                }),
             EditAction::make()
                 ->icon('heroicon-o-pencil'),
             DeleteAction::make()

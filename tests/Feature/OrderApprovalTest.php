@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\App\Resources\Orders\Pages\ListOrders;
+use App\Filament\App\Resources\Orders\Pages\ViewOrder;
 use App\Models\Department;
 use App\Models\Order;
 use App\Models\OrderEvent;
@@ -43,3 +44,31 @@ test('shows the approve action only when event restrictions and permissions allo
     'override without approval permission' => [null, false, false, true, 'awaiting_approval', false],
     'already approved' => [null, false, true, true, 'open', false],
 ]);
+
+test('approves an eligible order from its view page', function () {
+    $this->withoutExceptionHandling();
+    Filament::setCurrentPanel(Filament::getPanel('app'));
+    $user = User::factory()->create();
+    $this->actingAs($user);
+    $user->givePermissionTo(Permission::findOrCreate('view-any-Order', 'web'));
+    $user->givePermissionTo(Permission::findOrCreate('can-see-all-orders', 'web'));
+    $order = Order::factory()->create([
+        'order_event_id' => OrderEvent::factory()->state(['locked' => false, 'order_deadline' => null]),
+        'status' => 'awaiting_approval',
+    ]);
+
+    Livewire::test(ViewOrder::class, ['record' => $order->id])->assertActionHidden('approve');
+
+    $role = Role::factory()->create();
+    $role->givePermissionTo(Permission::findOrCreate('can-approve-orders', 'web'));
+    $user->departmentMemberships()->create(['department_id' => $order->department_id, 'role_id' => $role->id]);
+
+    Livewire::test(ViewOrder::class, ['record' => $order->id])
+        ->assertActionVisible('approve')
+        ->callAction('approve')
+        ->assertNotified()
+        ->assertSet('data.status', 'open')
+        ->assertActionHidden('approve');
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'open', 'approved_by' => $user->id]);
+});
