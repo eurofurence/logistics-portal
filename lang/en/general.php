@@ -94,6 +94,7 @@ return [
     'not_set' => 'Not set',
     'price' => 'Price',
     'price_net' => 'Price (NET)',
+    'unit_price' => 'Unit price',
     'price_gross' => 'Price (GROSS)',
     'gross' => 'Gross',
     'net' => 'Net',

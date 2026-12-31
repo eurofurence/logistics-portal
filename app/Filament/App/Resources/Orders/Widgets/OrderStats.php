@@ -3,15 +3,20 @@
 namespace App\Filament\App\Resources\Orders\Widgets;
 
 use App\Filament\App\Resources\Orders\Pages\ListOrders;
+use App\Filament\App\Resources\Orders\Tables\OrdersTable;
 use Filament\Widgets\Concerns\InteractsWithPageTable;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class OrderStats extends BaseWidget
 {
     use InteractsWithPageTable;
 
     protected ?string $pollingInterval = null;
+
+    protected $listeners = ['order-calculation-entries-changed' => '$refresh'];
 
     protected function getTablePage(): string
     {
@@ -21,7 +26,8 @@ class OrderStats extends BaseWidget
     protected function getStats(): array
     {
         $current_entries = $this->getPageTableQuery()->get(['price_net', 'amount', 'status', 'delivery_costs', 'returning_deposit', 'discount_net']);
-        $totalAmount = 0;
+        $totalAmount = OrdersTable::calculationEntriesQuery(Auth::user(), $this->tableFilters ?? [])
+            ->sum(DB::raw('quantity * amount_net'));
         $totalAmountReturnDeposit = 0;
         $totalAmountShippingCosts = 0;
 

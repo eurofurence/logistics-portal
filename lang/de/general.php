@@ -98,6 +98,7 @@ return [
     'not_set' => 'Nicht festgelegt',
     'price' => 'Preis',
     'price_net' => 'Preis (NETTO)',
+    'unit_price' => 'Einzelpreis',
     'price_gross' => 'Preis (BRUTTO)',
     'gross' => 'Brutto',
     'net' => 'Netto',

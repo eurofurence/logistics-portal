@@ -14,6 +14,7 @@ class LinkedRecordDeletionGuard
             ['orders', $column],
             ['order_requests', $column],
             ['bills', $column],
+            ['order_calculation_entries', $column],
         ];
 
         if ($record instanceof Department) {
