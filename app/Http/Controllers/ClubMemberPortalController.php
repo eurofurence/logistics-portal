@@ -9,13 +9,16 @@ use App\Models\ClubMemberAccount;
 use App\Models\ClubMemberToken;
 use App\Services\ApplicationTime;
 use App\Services\ClubMemberPortal;
+use App\Services\ClubMemberRegistration;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\In;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -74,10 +77,33 @@ class ClubMemberPortalController extends Controller
         return Inertia::render('ClubMembers/Access', ['mode' => $request->route('purpose')]);
     }
 
+    public function showRegistration(): Response
+    {
+        $countries = $this->countries();
+        asort($countries, SORT_NATURAL | SORT_FLAG_CASE);
+
+        return Inertia::render('ClubMembers/Access', ['mode' => 'registration', 'countries' => $countries]);
+    }
+
+    public function register(Request $request, ClubMemberRegistration $registration): RedirectResponse
+    {
+        $data = $request->validate([
+            'token' => $this->tokenRules(),
+            'password' => $this->newPasswordRules(),
+            ...$this->profileRules(),
+            'sona_name' => ['required', 'string', 'max:255'],
+        ]);
+        $member = $registration->register($data['token'], $data['password'], Arr::only($data, ClubMember::PROFILE_FIELDS));
+        $confirmed = $registration->sendConfirmation($member);
+
+        return to_route('member-portal.login')->with('member_portal_status', __($confirmed
+            ? 'member-portal.registration_completed' : 'member-portal.registration_confirmation_failed'));
+    }
+
     public function redeemToken(Request $request): HttpResponse
     {
         $purpose = $request->route('purpose');
-        $tokenRules = ['required', 'string', 'size:64', 'alpha_num:ascii'];
+        $tokenRules = $this->tokenRules();
 
         if ($purpose === ClubMemberToken::EMAIL_CHANGE) {
             $data = $request->validate(['token' => $tokenRules]);
@@ -134,17 +160,7 @@ class ClubMemberPortalController extends Controller
     public function updateProfile(Request $request): RedirectResponse
     {
         $account = $this->account();
-        $data = $request->validate([
-            'sona_name' => ['sometimes', 'required', 'string', 'max:255'],
-            'first_name' => ['nullable', 'string', 'max:255'],
-            'last_name' => ['nullable', 'string', 'max:255'],
-            'street_address' => ['nullable', 'string', 'max:255'],
-            'postal_code' => ['nullable', 'string', 'max:255'],
-            'city' => ['nullable', 'string', 'max:255'],
-            'country' => ['nullable', 'string', Rule::in([...array_keys($this->countries()), $account->member->country])],
-            'phone' => ['nullable', 'string', 'max:50'],
-            'birth_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.ApplicationTime::now()->toDateString()],
-        ]);
+        $data = $request->validate($this->profileRules($account->member->country));
         $this->portal->updateProfile($account, $data);
 
         return to_route('member-portal.profile')->with('member_portal_status', __('member-portal.profile_saved'));
@@ -193,6 +209,28 @@ class ClubMemberPortalController extends Controller
     private function countries(): array
     {
         return __('filament-country-field::country');
+    }
+
+    /** @return array<string, list<string|In>> */
+    private function profileRules(?string $currentCountry = null): array
+    {
+        return [
+            'sona_name' => ['sometimes', 'required', 'string', 'max:255'],
+            'first_name' => ['nullable', 'string', 'max:255'],
+            'last_name' => ['nullable', 'string', 'max:255'],
+            'street_address' => ['nullable', 'string', 'max:255'],
+            'postal_code' => ['nullable', 'string', 'max:255'],
+            'city' => ['nullable', 'string', 'max:255'],
+            'country' => ['nullable', 'string', Rule::in([...array_keys($this->countries()), $currentCountry])],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'birth_date' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:'.ApplicationTime::now()->toDateString()],
+        ];
+    }
+
+    /** @return list<string> */
+    private function tokenRules(): array
+    {
+        return ['required', 'string', 'size:64', 'alpha_num:ascii'];
     }
 
     /** @return list<string|Password|Closure> */

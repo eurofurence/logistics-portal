@@ -2,6 +2,7 @@
 
 use App\Filament\Admin\Pages\ManageTheme;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
+use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
 use App\Filament\App\Resources\ClubMembers\Pages\ViewClubMember;
 use App\Filament\App\Resources\ClubMembers\RelationManagers\ChangesRelationManager;
 use App\Http\Middleware\StartWebSession;
@@ -115,6 +116,109 @@ test('the panel and member portal can be used in parallel in the same browser', 
     $this->get('/members/profile')->assertInertia(fn (AssertableInertia $page) => $page->component('ClubMembers/Profile')->where('loginId', $account->member->sona_name));
     $newRequest();
     $this->get($panelUrl)->assertRedirect();
+});
+
+test('the member list sends invitations and only the latest link can register a new member', function (): void {
+    Mail::fake();
+    $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $this->actingAs($staff);
+
+    $list = Livewire::test(ListClubMembers::class)->assertActionVisible('inviteNewMember');
+    $list->callAction('inviteNewMember', ['email' => 'New.Member@example.com'])->assertNotified();
+    $obsolete = lastMemberPortalLink('registration');
+    $list->callAction('inviteNewMember', ['email' => 'new.member@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    $this->assertDatabaseCount('club_members', 0);
+    $this->assertDatabaseCount('club_member_invitations', 1);
+    $this->get(route('member-portal.registration'))->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('ClubMembers/Access')->where('mode', 'registration')->missing('auth'));
+
+    $registration = route('member-portal.registration.redeem');
+    $profile = [
+        'sona_name' => 'Silver Fox',
+        'first_name' => 'Alex',
+        'city' => 'Berlin',
+        'email' => 'different@example.com',
+        'joined_at' => '2000-01-01',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ];
+
+    $this->post($registration, ['token' => $obsolete, ...$profile])->assertSessionHasErrors('token');
+    $this->post($registration, ['token' => $secret, ...$profile, 'password_confirmation' => 'wrong'])->assertSessionHasErrors('password');
+    $this->assertDatabaseCount('club_members', 0);
+
+    $this->post($registration, ['token' => $secret, ...$profile])->assertRedirect(route('member-portal.login'));
+    $member = ClubMember::query()->sole();
+    expect($member->email)->toBe('new.member@example.com')
+        ->and($member->first_name)->toBe('Alex')
+        ->and($member->city)->toBe('Berlin')
+        ->and($member->canUsePortal())->toBeTrue();
+
+    $this->post($registration, ['token' => $secret, ...$profile])->assertSessionHasErrors('token');
+    $this->assertDatabaseCount('club_member_invitations', 0);
+    Mail::assertSentCount(3);
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'registration-confirmed'
+        && $mail->hasTo('new.member@example.com'));
+
+    $this->post(route('member-portal.authenticate'), ['login_id' => 'Silver Fox', 'password' => $profile['password']])
+        ->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($member->portalAccount, ClubMemberAccount::GUARD);
+});
+
+test('creating members and sending portal invitations both require permission to invite from the member list', function (string $permission): void {
+    Mail::fake();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', $permission]));
+
+    Livewire::test(ListClubMembers::class)->assertActionHidden('inviteNewMember');
+
+    Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_invitations', 0);
+})->with(['create', 'send-portal-invitation']);
+
+test('an invitation cannot register a duplicate sona name or be redeemed after expiry', function (): void {
+    Mail::fake();
+    $this->freezeTime();
+    ClubMember::factory()->create(['sona_name' => 'Silver Fox']);
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    Livewire::test(ListClubMembers::class)->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+
+    $registration = route('member-portal.registration.redeem');
+    $data = [
+        'token' => lastMemberPortalLink('registration'),
+        'sona_name' => 'silver fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ];
+    $this->post($registration, $data)->assertSessionHasErrors('sona_name');
+
+    $this->travel(48)->hours();
+    $this->post($registration, [...$data, 'sona_name' => 'New Fox'])->assertSessionHasErrors('token');
+    $this->assertDatabaseCount('club_members', 1);
+    Mail::assertSentCount(1);
+});
+
+test('a failed resend leaves the last delivered registration link usable', function (): void {
+    $mail = Mail::fake();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    $list = Livewire::test(ListClubMembers::class);
+    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    Mail::shouldReceive('to')->once()->with('new@example.com')->andThrow(new RuntimeException('Mail delivery failed'));
+    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified(__('members.mail_failed'));
+
+    Mail::swap($mail);
+    $this->post(route('member-portal.registration.redeem'), [
+        'token' => $secret,
+        'sona_name' => 'New Fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ])->assertRedirect(route('member-portal.login'));
+
+    Mail::assertSentCount(2);
+    $this->assertDatabaseCount('club_members', 1);
 });
 
 test('staff can invite two distinct accounts with the same address and only the latest link activates a member', function (): void {

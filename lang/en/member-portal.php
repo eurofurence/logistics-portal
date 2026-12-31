@@ -29,6 +29,7 @@ return [
         'password_hint' => 'Use at least 12 characters.',
         'save_password' => 'Save password',
         'access' => [
+            'registration' => ['title' => 'Create your member account', 'description' => 'Enter your details and choose a password of at least 12 characters.', 'submit' => 'Complete registration'],
             'login' => ['title' => 'Sign in', 'description' => 'Sign in with your Sona name.', 'submit' => 'Sign in'],
             'forgot' => ['title' => 'Forgot your password?', 'description' => 'Enter your Sona name to request a password reset link.', 'submit' => 'Request link'],
             'activation' => ['title' => 'Activate your account', 'description' => 'Set a personal password with at least 12 characters.', 'submit' => 'Activate account'],
@@ -66,7 +67,24 @@ return [
     'notification_title' => 'Member details changed',
     'notification_body' => 'Member #:member changed these fields: :fields.',
     'open_member' => 'Open member',
+    'invite_new_member' => 'Invite a new member',
+    'invite_new_member_description' => 'Sending another invitation to the same address invalidates the previous registration link.',
+    'send_registration_invitation' => 'Send invitation',
+    'registration_completed' => 'Your registration is complete. You can now sign in.',
+    'registration_confirmation_failed' => 'Your registration is complete. The confirmation email could not be sent. You can now sign in.',
+    'registration_name_taken' => 'This sona name is already in use.',
+    'registration_busy' => 'Registration could not be completed right now. Please try again.',
     'mail' => [
+        'registration' => [
+            'title' => 'Invitation to register for the member portal',
+            'body' => 'You have been invited to create a member account. Follow the link to enter your details and choose a password. The link is valid for 48 hours.',
+            'button' => 'Register now',
+        ],
+        'registration-confirmed' => [
+            'title' => 'Your member portal registration is complete',
+            'body' => 'Your member account has been created. You can sign in with your sona name and the password you chose.',
+            'button' => 'Sign in',
+        ],
         'access' => [
             'title' => 'Your member portal access',
             'body' => 'Sign in to the member portal with your Sona name and personal password. You can request a password reset from the sign-in page if needed.',

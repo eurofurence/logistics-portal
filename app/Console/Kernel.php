@@ -5,6 +5,7 @@ namespace App\Console;
 use App\Services\ApplicationTime;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Spatie\ScheduleMonitor\Models\MonitoredScheduledTaskLogItem;
 
@@ -27,6 +28,8 @@ class Kernel extends ConsoleKernel
             ->timezone(ApplicationTime::timezone())
             ->withoutOverlapping();
         $schedule->command('model:prune', ['--model' => MonitoredScheduledTaskLogItem::class])->daily();
+        $schedule->call(fn (): int => DB::table('club_member_invitations')->where('expires_at', '<=', now())->delete())
+            ->name('prune-club-member-invitations')->daily();
 
         if (config('app.backup_schedule_active')) {
             // Log::info('Running backup schedule...');

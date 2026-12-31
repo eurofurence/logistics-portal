@@ -29,6 +29,7 @@ return [
         'password_hint' => 'Verwende mindestens 12 Zeichen.',
         'save_password' => 'Passwort speichern',
         'access' => [
+            'registration' => ['title' => 'Mitgliedskonto erstellen', 'description' => 'Hinterlege deine Daten und lege ein Passwort mit mindestens 12 Zeichen fest.', 'submit' => 'Registrierung abschließen'],
             'login' => ['title' => 'Anmelden', 'description' => 'Melde dich mit deinem Sona-Namen an.', 'submit' => 'Anmelden'],
             'forgot' => ['title' => 'Passwort vergessen', 'description' => 'Gib deinen Sona-Namen ein, um einen Link zur Passwort-Neuvergabe anzufordern.', 'submit' => 'Link anfordern'],
             'activation' => ['title' => 'Zugang aktivieren', 'description' => 'Lege ein persönliches Passwort mit mindestens 12 Zeichen fest.', 'submit' => 'Zugang aktivieren'],
@@ -66,7 +67,24 @@ return [
     'notification_title' => 'Mitgliedsdaten geändert',
     'notification_body' => 'Mitglied Nr. :member hat folgende Felder geändert: :fields.',
     'open_member' => 'Mitglied öffnen',
+    'invite_new_member' => 'Neues Mitglied einladen',
+    'invite_new_member_description' => 'Ein erneuter Versand an dieselbe E-Mail-Adresse macht den bisherigen Registrierungslink ungültig.',
+    'send_registration_invitation' => 'Einladung senden',
+    'registration_completed' => 'Deine Registrierung ist abgeschlossen. Du kannst dich jetzt anmelden.',
+    'registration_confirmation_failed' => 'Deine Registrierung ist abgeschlossen. Die Bestätigungs-E-Mail konnte nicht gesendet werden. Du kannst dich jetzt anmelden.',
+    'registration_name_taken' => 'Dieser Sona-Name wird bereits verwendet.',
+    'registration_busy' => 'Die Registrierung konnte gerade nicht abgeschlossen werden. Bitte versuche es erneut.',
     'mail' => [
+        'registration' => [
+            'title' => 'Einladung zur Registrierung im Mitgliederportal',
+            'body' => 'Du wurdest eingeladen, ein Mitgliedskonto zu erstellen. Über den Link kannst du deine Daten hinterlegen und ein Passwort festlegen. Der Link ist 48 Stunden gültig.',
+            'button' => 'Jetzt registrieren',
+        ],
+        'registration-confirmed' => [
+            'title' => 'Deine Registrierung im Mitgliederportal ist abgeschlossen',
+            'body' => 'Dein Mitgliedskonto wurde erstellt. Melde dich mit deinem Sona-Namen und dem von dir gewählten Passwort an.',
+            'button' => 'Zur Anmeldung',
+        ],
         'access' => [
             'title' => 'Dein Zugang zum Mitgliederportal',
             'body' => 'Melde dich mit deinem Sona-Namen und deinem persönlichen Passwort im Mitgliederportal an. Über die Anmeldung kannst du bei Bedarf ein neues Passwort anfordern.',

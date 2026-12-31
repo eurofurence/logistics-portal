@@ -34,6 +34,8 @@ Route::prefix('members')->name('member-portal.')
         Route::post('login', 'login')->middleware('throttle:member-portal-login')->name('authenticate');
         Route::get('forgot-password', 'showForgotPassword')->name('forgot-password');
         Route::post('forgot-password', 'forgotPassword')->middleware('throttle:member-portal-reset')->name('request-reset');
+        Route::get('register', 'showRegistration')->name('registration');
+        Route::post('register', 'register')->middleware('throttle:member-portal-token')->name('registration.redeem');
 
         foreach ([
             ClubMemberToken::ACTIVATION => 'activate',

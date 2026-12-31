@@ -3,6 +3,7 @@ import { useForm, usePage } from '@inertiajs/vue3'
 import { computed } from 'vue'
 import PortalField from './PortalField.vue'
 import PortalShell from './PortalShell.vue'
+import { profileFields, profileValues } from './profileFields'
 
 const props = defineProps({
     profile: { type: Object, required: true },
@@ -16,22 +17,6 @@ const page = usePage()
 const ui = computed(() => page.props.ui)
 const fields = computed(() => page.props.fields)
 const links = computed(() => page.props.links)
-const profileFields = {
-    sona_name: { required: true, autocomplete: 'nickname' },
-    first_name: { autocomplete: 'given-name' },
-    last_name: { autocomplete: 'family-name' },
-    street_address: { autocomplete: 'street-address' },
-    postal_code: { autocomplete: 'postal-code' },
-    city: { autocomplete: 'address-level2' },
-    country: { autocomplete: 'country' },
-    phone: { type: 'tel', autocomplete: 'tel' },
-    birth_date: { type: 'date', autocomplete: 'bday' },
-}
-
-function profileValues(profile) {
-    return Object.fromEntries(Object.keys(profileFields).map((field) => [field, profile[field] ?? '']))
-}
-
 function formatDate(value) {
     if (!value) return '—'
 

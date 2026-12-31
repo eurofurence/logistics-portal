@@ -73,6 +73,7 @@ class HandleInertiaRequests extends Middleware
                     'login' => route('member-portal.login', absolute: false),
                     'authenticate' => route('member-portal.authenticate', absolute: false),
                     'forgot' => route('member-portal.request-reset', absolute: false),
+                    'registration' => route('member-portal.registration.redeem', absolute: false),
                     'activation' => route('member-portal.activation.redeem', absolute: false),
                     'reset' => route('member-portal.reset.redeem', absolute: false),
                     'email-change' => route('member-portal.email-change.redeem', absolute: false),
