@@ -5,6 +5,45 @@ use App\Models\Role;
 use App\Models\User;
 use Spatie\Permission\PermissionRegistrar;
 
+test('restores missing ClubMember permissions while preserving existing grants', function () {
+    $permission = Permission::findByName('view-ClubMember', 'web');
+    $role = Role::factory()->create();
+    $role->givePermissionTo($permission);
+    $user = User::factory()->create();
+    $user->assignRole($role);
+
+    $expectedPermissions = [
+        'view-any-ClubMember',
+        'view-ClubMember',
+        'create-ClubMember',
+        'update-ClubMember',
+        'delete-ClubMember',
+        'restore-ClubMember',
+        'send-email-ClubMember',
+        'manage-files-ClubMember',
+        'send-portal-invitation-ClubMember',
+        'view-history-ClubMember',
+    ];
+    Permission::query()
+        ->where('guard_name', 'web')
+        ->whereIn('name', $expectedPermissions)
+        ->whereKeyNot($permission->id)
+        ->delete();
+
+    $migration = require base_path('database/migrations/2027_01_01_162810_restore_club_member_permissions.php');
+    $migration->up();
+    $migration->up();
+    $migration->down();
+
+    foreach ($expectedPermissions as $name) {
+        $this->assertDatabaseHas('permissions', ['name' => $name, 'guard_name' => 'web']);
+    }
+
+    $this->assertModelExists($permission);
+    expect($user->fresh()->can('view-ClubMember'))->toBeTrue();
+    expect($user->fresh()->can('view-history-ClubMember'))->toBeFalse();
+});
+
 test('creates the global role permission without granting it automatically', function () {
     $user = User::factory()->create();
 
