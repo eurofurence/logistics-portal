@@ -14,7 +14,6 @@ use App\Http\Middleware\CheckWhitelist;
 use App\Http\Middleware\EnsureClubMemberAccess;
 use App\Http\Middleware\UserIsLocked;
 use App\Models\ClubMemberToken;
-use Filament\Facades\Filament;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;

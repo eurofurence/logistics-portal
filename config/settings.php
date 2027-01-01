@@ -2,6 +2,7 @@
 
 use App\Settings\GeneralSettings;
 use App\Settings\LoginSettings;
+use App\Settings\SecuritySettings;
 use App\Settings\ThemeSettings;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelSettings\SettingsCasts\DataCast;
@@ -19,6 +20,7 @@ return [
     'settings' => [
         GeneralSettings::class,
         LoginSettings::class,
+        SecuritySettings::class,
         ThemeSettings::class,
     ],
 

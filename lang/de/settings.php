@@ -46,6 +46,9 @@ return [
     'logo_help' => 'PNG, JPEG oder WebP, bis 2 MB. Bild entfernen, um das Standardlogo wiederherzustellen.',
     'activate_whitelist' => 'Whitelist aktivieren',
     'login' => 'Login',
+    'security' => 'Sicherheit',
+    'failed_login_lockout_threshold' => 'Fehlversuche bis zur Kontosperre',
+    'failed_login_lockout_threshold_help' => 'Mit 0 deaktivierst du die automatische Kontosperre. Sicherheits-E-Mails bei Fehlversuchen werden weiterhin versendet.',
     'theme' => 'Aussehen',
     'primary_color' => 'Primäre Farbe',
 ];

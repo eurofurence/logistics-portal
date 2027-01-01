@@ -1,3 +1,7 @@
+## Project UI conventions
+
+- Always include a meaningful icon with every new button, tab, and navigation item. Use the existing icon set and the conventions of the surrounding interface.
+
 <laravel-boost-guidelines>
 === foundation rules ===
 

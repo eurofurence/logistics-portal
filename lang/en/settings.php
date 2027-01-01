@@ -46,6 +46,9 @@ return [
     'logo_help' => 'PNG, JPEG or WebP, up to 2 MB. Remove the image to restore the default logo.',
     'activate_whitelist' => 'Activate whitelist',
     'login' => 'Login',
+    'security' => 'Security',
+    'failed_login_lockout_threshold' => 'Failed sign-ins before locking an account',
+    'failed_login_lockout_threshold_help' => 'Set to 0 to disable automatic account locking. Failed sign-ins still trigger security emails.',
     'theme' => 'Theme',
     'primary_color' => 'Primary color',
 ];
