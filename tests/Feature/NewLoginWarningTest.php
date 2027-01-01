@@ -40,17 +40,17 @@ test('does not warn after a rejected password login', function () {
         ->assertHasErrors('data.email');
 
     $this->assertGuest();
-    Notification::assertNothingSent();
+    Notification::assertNotSentTo($user, NewLoginWarning::class);
 });
 
-test('warns after an Identity login when the browser or IP is new', function (bool $knownBrowser, bool $knownIp) {
+test('checks for a new browser or IP only when an Identity login succeeds', function (bool $knownBrowser, bool $knownIp, bool $locked = false) {
     Notification::fake();
     config(['app.identity_mode' => true]);
     Route::middleware('web')->group(base_path('routes/web.php'));
 
     $browser = '00000000-0000-4000-8000-000000000001';
     $ip = '192.0.2.5';
-    $user = User::factory()->create(['ex_id' => 'identity-user']);
+    $user = User::factory()->create(['ex_id' => 'identity-user', 'locked' => $locked, 'failed_login_attempts' => $locked ? 4 : 2]);
     $user->forceFill([
         'known_login_devices' => $knownBrowser ? [hash_hmac('sha256', $browser, config('app.key'))] : null,
         'known_login_ips' => $knownIp ? [hash_hmac('sha256', $ip, config('app.key'))] : null,
@@ -64,16 +64,25 @@ test('warns after an Identity login when the browser or IP is new', function (bo
         'groups' => [],
     ]));
 
-    $this->withServerVariables(['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => 'Test Browser'])
+    $response = $this->withServerVariables(['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => 'Test Browser'])
         ->withCookie('login_device', $browser)
-        ->get('/auth/callback')
-        ->assertRedirectToRoute('filament.app.pages.dashboard')
-        ->assertCookie('login_device', $browser);
+        ->get('/auth/callback');
 
+    if ($locked) {
+        $response->assertForbidden();
+        $this->assertGuest();
+        expect($user->fresh()->failed_login_attempts)->toBe(4);
+        Notification::assertNothingSent();
+
+        return;
+    }
+
+    $response->assertRedirectToRoute('filament.app.pages.dashboard')->assertCookie('login_device', $browser);
     $this->assertAuthenticatedAs($user);
     $user->refresh();
     expect($user->known_login_devices)->toBe([hash_hmac('sha256', $browser, config('app.key'))])
-        ->and($user->known_login_ips)->toBe([hash_hmac('sha256', $ip, config('app.key'))]);
+        ->and($user->known_login_ips)->toBe([hash_hmac('sha256', $ip, config('app.key'))])
+        ->and($user->failed_login_attempts)->toBe(0);
 
     if ($knownBrowser && $knownIp) {
         Notification::assertNothingSent();
@@ -88,4 +97,5 @@ test('warns after an Identity login when the browser or IP is new', function (bo
     'new browser' => [false, true],
     'new IP' => [true, false],
     'new browser and IP' => [false, false],
+    'locked account' => [false, false, true],
 ]);

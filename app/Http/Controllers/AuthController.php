@@ -23,10 +23,11 @@ class AuthController extends Controller
     {
         $user = Socialite::driver('identity')->user();
         $local_user = User::where('ex_id', $user['sub'])->first();
+        abort_if($local_user?->locked, 403, __('middleware.account_is_locked'));
 
         $ex_email_verified = $user['email_verified'];
 
-        if ($ex_email_verified == true) {
+        if ($ex_email_verified) {
             $ex_email_verified = Carbon::now();
         } else {
             $ex_email_verified = null;

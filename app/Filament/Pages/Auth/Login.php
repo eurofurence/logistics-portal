@@ -7,8 +7,10 @@ use App\Models\Whitelist;
 use App\Settings\LoginSettings;
 use Filament\Actions\Action;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
+use Filament\Exceptions\NoDefaultPanelSetException;
 use Filament\Facades\Filament;
 use Filament\Schemas\Schema;
+use Illuminate\Validation\ValidationException;
 use Spatie\LaravelPasskeys\Events\PasskeyUsedToAuthenticateEvent;
 use Spatie\LaravelPasskeys\Http\Requests\AuthenticateUsingPasskeysRequest;
 use Spatie\LaravelPasskeys\Models\Passkey;
@@ -22,7 +24,11 @@ class Login extends \Filament\Auth\Pages\Login
         if (session()->has('passkeys.pending')) {
             $passkey = $this->getPendingPasskey();
             $user = $passkey->authenticatable;
-            $this->userUndertakingMultiFactorAuthentication = encrypt($user->getAuthIdentifier());
+            $this->userUndertakingMultiFactorAuthentication = encrypt([
+                'identifier' => $user->getAuthIdentifier(),
+                'userKey' => Filament::getUserScopedAuthIdentifier($user),
+                'passwordKey' => $this->getUserUndertakingMultiFactorAuthenticationPasswordKey($user),
+            ]);
             $this->getMultiFactorChallenge()->beforeChallenge($user);
             $this->multiFactorChallengeForm->fill();
         }
@@ -31,7 +37,7 @@ class Login extends \Filament\Auth\Pages\Login
     public function authenticate(): ?LoginResponse
     {
         if (! session()->has('passkeys.pending')) {
-            return parent::authenticate();
+            return $this->authenticateWithPassword();
         }
 
         $passkey = $this->getPendingPasskey();
@@ -42,7 +48,13 @@ class Login extends \Filament\Auth\Pages\Login
                 return null;
             }
 
-            $this->multiFactorChallengeForm->validate();
+            try {
+                $this->multiFactorChallengeForm->validate();
+            } catch (ValidationException $exception) {
+                $this->fireFailedEvent(Filament::auth(), $user, []);
+
+                throw $exception;
+            }
         }
 
         $passkey = $this->getPendingPasskey();
@@ -54,6 +66,25 @@ class Login extends \Filament\Auth\Pages\Login
         return app(LoginResponse::class);
     }
 
+    private function authenticateWithPassword(): ?LoginResponse
+    {
+        try {
+            return parent::authenticate();
+        } catch (ValidationException $exception) {
+            foreach (array_keys($exception->errors()) as $field) {
+                if (str_starts_with($field, 'data.multiFactor.')) {
+                    $this->fireFailedEvent(Filament::auth(), $this->getUserUndertakingMultiFactorAuthentication(), []);
+                    break;
+                }
+            }
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @throws NoDefaultPanelSetException
+     */
     protected function getPendingPasskey(): Passkey
     {
         $pending = session('passkeys.pending');

@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Models\Permission as AppPermission;
 use App\Models\Role as AppRole;
+use App\Notifications\FailedLoginWarning;
 use App\Notifications\NewLoginWarning;
 use App\Settings\LoginSettings;
 use Database\Factories\UserFactory;
@@ -46,6 +47,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property array<array-key, mixed>|null $ex_groups
  * @property string|null $avatar
  * @property int $locked
+ * @property int $failed_login_attempts
  * @property string|null $comment
  * @property string|null $remember_token
  * @property Carbon|null $created_at
@@ -141,6 +143,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     protected $hidden = [
         'password',
         'remember_token',
+        'failed_login_attempts',
         'known_login_devices',
         'known_login_ips',
     ];
@@ -175,6 +178,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function canAccessPanel(Panel $panel): bool
     {
+        if ($this->locked) {
+            return false;
+        }
+
         switch ($panel->getId()) {
             case 'app':
                 return true;
@@ -230,6 +237,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             if (! $model->password) {
                 unset($model->password);
             }
+
+            if ($model->getOriginal('locked') && ! $model->locked) {
+                $model->failed_login_attempts = 0;
+            }
         });
 
         static::creating(function ($model) {
@@ -255,7 +266,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function routeNotificationForMail($notification): string
     {
-        if ($notification instanceof NewLoginWarning) {
+        if ($notification instanceof NewLoginWarning || $notification instanceof FailedLoginWarning) {
             return $this->email;
         }
 
