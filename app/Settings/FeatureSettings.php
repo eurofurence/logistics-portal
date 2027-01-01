@@ -12,4 +12,9 @@ class FeatureSettings extends Settings
     {
         return 'features';
     }
+
+    public static function repository(): ?string
+    {
+        return 'features';
+    }
 }

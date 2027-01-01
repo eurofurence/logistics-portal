@@ -22,6 +22,27 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Spatie\LaravelSettings\SettingsRepositories\SettingsRepository;
+
+test('retrying the currency settings migration preserves saved values and creates missing settings', function (?string $existingCurrency): void {
+    $repository = app(SettingsRepository::class);
+    $repository->updatePropertiesPayload('features', ['foreign_currency_bills' => false]);
+
+    if ($existingCurrency === null) {
+        $repository->deleteProperty('general', 'system_currency');
+    } else {
+        $repository->updatePropertiesPayload('general', ['system_currency' => $existingCurrency]);
+    }
+
+    $migration = require database_path('settings/2027_01_01_145213_add_system_currency_and_bill_features.php');
+    $migration->up();
+
+    expect($repository->getPropertyPayload('general', 'system_currency'))->toBe($existingCurrency ?? 'EUR')
+        ->and($repository->getPropertyPayload('features', 'foreign_currency_bills'))->toBeFalse();
+})->with([
+    'currency missing after interruption' => [null],
+    'both settings already exist' => ['CHF'],
+]);
 
 test('currency settings permission separates currency controls from general settings', function (): void {
     $user = User::factory()->create();

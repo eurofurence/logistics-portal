@@ -56,6 +56,10 @@ return [
             'table' => null,
             'connection' => null,
         ],
+        'features' => [
+            'type' => DatabaseSettingsRepository::class,
+            'cache' => ['enabled' => false],
+        ],
         'redis' => [
             'type' => RedisSettingsRepository::class,
             'connection' => null,

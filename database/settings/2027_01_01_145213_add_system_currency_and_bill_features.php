@@ -6,8 +6,13 @@ return new class extends SettingsMigration
 {
     public function up(): void
     {
-        $this->migrator->add('general.system_currency', 'EUR');
-        $this->migrator->add('features.foreign_currency_bills', true);
+        if (! $this->migrator->exists('general.system_currency')) {
+            $this->migrator->add('general.system_currency', 'EUR');
+        }
+
+        if (! $this->migrator->exists('features.foreign_currency_bills')) {
+            $this->migrator->add('features.foreign_currency_bills', true);
+        }
     }
 
     public function down(): void

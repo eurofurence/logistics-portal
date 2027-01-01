@@ -29,15 +29,21 @@ class CreateBill extends CreateRecord
     protected function beforeValidate(): void
     {
         if ($this->settlementCurrency !== app(GeneralSettings::class)->system_currency) {
-            throw ValidationException::withMessages(['data.currency' => __('general.bill_system_currency_changed')]);
+            $field = app(FeatureSettings::class)->foreign_currency_bills ? 'data.currency' : 'data.value';
+
+            throw ValidationException::withMessages([$field => __('general.bill_system_currency_changed')]);
+        }
+
+        if (! app(FeatureSettings::class)->foreign_currency_bills && ($this->data['currency'] ?? $this->settlementCurrency) !== $this->settlementCurrency) {
+            throw ValidationException::withMessages(['data.value' => __('general.bill_only_system_currency', ['currency' => $this->settlementCurrency])]);
         }
     }
 
     /** @param array<string, mixed> $data @return array<string, mixed> */
     protected function mutateFormDataBeforeCreate(array $data): array
     {
-        if (! app(FeatureSettings::class)->foreign_currency_bills && $data['currency'] !== $this->settlementCurrency) {
-            throw ValidationException::withMessages(['data.currency' => __('general.bill_only_system_currency', ['currency' => $this->settlementCurrency])]);
+        if (! app(FeatureSettings::class)->foreign_currency_bills) {
+            $data['currency'] = $this->settlementCurrency;
         }
 
         $data['settlement_currency'] = $this->settlementCurrency;

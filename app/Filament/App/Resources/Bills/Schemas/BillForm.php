@@ -174,12 +174,17 @@ class BillForm
                                 ->required()
                                 ->numeric()
                                 ->label(__('general.bill_amount'))
+                                ->suffix(fn (?Bill $record, Component $livewire): ?string => app(FeatureSettings::class)->foreign_currency_bills
+                                    ? null
+                                    : ($record?->currency ?? self::settlementCurrency(null, $livewire)))
                                 ->step(0.01)
                                 ->minValue(config('constants.inputs.numeric.min'))
                                 ->maxValue(config('constants.inputs.numeric.max'))
                                 ->hintIcon('heroicon-m-question-mark-circle', tooltip: __('general.bill_amount_tooltip')),
                             Select::make('currency')
                                 ->label(__('general.currency'))
+                                ->visible(fn (?Bill $record): bool => $record !== null || app(FeatureSettings::class)->foreign_currency_bills)
+                                ->disabled(fn (): bool => ! app(FeatureSettings::class)->foreign_currency_bills)
                                 ->options(fn (?Bill $record, Component $livewire): array => self::currencyOptions($record, $livewire))
                                 ->required()
                                 ->searchable()
@@ -219,6 +224,8 @@ class BillForm
                                 }),
                             Hidden::make('exchange_rate_reference_date')->dehydrated(false),
                             TextInput::make('exchange_rate')
+                                ->visible(fn (?Bill $record): bool => app(FeatureSettings::class)->foreign_currency_bills
+                                    || ($record !== null && $record->currency !== $record->settlement_currency))
                                 ->required()
                                 ->numeric()
                                 ->default(1)
