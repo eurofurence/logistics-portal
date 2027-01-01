@@ -10,6 +10,7 @@ use Filament\Actions\CreateAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
+use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
 
 class ListClubMembers extends ListRecords
@@ -19,6 +20,19 @@ class ListClubMembers extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('pendingInvitations')
+                ->label(__('members.pending_invitations'))
+                ->icon('heroicon-o-clock')
+                ->color('gray')
+                ->authorize('inviteNewMember', ClubMember::class)
+                ->modal()
+                ->modalSubmitAction(false)
+                ->modalCancelAction(fn (Action $action): Action => $action
+                    ->label(__('general.close'))
+                    ->icon('heroicon-o-x-mark'))
+                ->modalContent(fn (ClubMemberRegistration $registration): View => view('filament.app.club-members.pending-invitations', [
+                    'emails' => $registration->pendingInvitationEmails(auth()->user()),
+                ])),
             Action::make('inviteNewMember')
                 ->label(__('member-portal.invite_new_member'))
                 ->icon('heroicon-o-envelope')

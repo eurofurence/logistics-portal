@@ -23,6 +23,19 @@ use Throwable;
 
 class ClubMemberRegistration
 {
+    /** @return list<string> */
+    public function pendingInvitationEmails(User $actor): array
+    {
+        Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
+
+        return $this->activeInvitations()
+            ->orderByDesc('expires_at')
+            ->orderBy('email_digest')
+            ->pluck('email')
+            ->map(fn (string $email): string => Crypt::decryptString($email))
+            ->all();
+    }
+
     public function invite(string $email, User $actor): void
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);

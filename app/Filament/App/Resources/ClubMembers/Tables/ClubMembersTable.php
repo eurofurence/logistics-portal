@@ -12,6 +12,7 @@ use Filament\Actions\RestoreAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TextInput;
+use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\SelectFilter;
@@ -67,9 +68,15 @@ class ClubMembersTable
             TrashedFilter::make(),
         ];
 
-        return $table->columns($columns)->filters($filters)->defaultSort(fn (Builder $query): Builder => $query->getQuery()->orders
-            ? $query
-            : $query->orderByPersonalData(['last_name', 'first_name']))
+        return $table
+            ->columns($columns)
+            ->filters($filters)
+            ->filtersFormColumns(['md' => 2, 'lg' => 3])
+            ->filtersFormWidth(Width::FourExtraLarge)
+            ->filtersFormMaxHeight('70vh')
+            ->defaultSort(fn (Builder $query): Builder => $query->getQuery()->orders
+                ? $query
+                : $query->orderByPersonalData(['last_name', 'first_name']))
             ->recordActionContextMenu()
             ->recordActions([
                 ActionGroup::make([
