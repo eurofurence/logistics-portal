@@ -118,6 +118,9 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
             TextInput::make('client_secret')->label(__('sso.client_secret'))->password()->visible($oidc)->maxLength(2048)
                 ->required(fn (?SsoProvider $record): bool => blank($record?->configuration['client_secret'] ?? null))
                 ->helperText(__('sso.secret_help')),
+            TextInput::make('redirect_uri')->label(__('sso.callback'))->maxLength(2048)->nullable()
+                ->visible(fn (?SsoProvider $record): bool => $record?->isIdentity() ?? false)
+                ->helperText(__('sso.callback_help'))->rules([fn (): Closure => $this->validateCallbackUrl(...)]),
             TextInput::make('entity_id')->label(__('sso.entity_id'))->visible($saml)->required()->maxLength(2048)->disabled($locked('entity_id')),
             TextInput::make('login_url')->label(__('sso.login_url'))->visible($saml)->required()->rules($https)->maxLength(2048),
             Textarea::make('certificate')->label(__('sso.certificate'))->visible($saml)->required()->maxLength(8192)->rules([fn (): Closure => $this->certificate(...)]),
@@ -136,6 +139,11 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
             $fields = $protocol === SsoProvider::OIDC
                 ? ['discovery_url', 'client_id', 'client_secret']
                 : ['entity_id', 'login_url', 'certificate', 'subject_attribute', 'email_attribute', 'name_attribute'];
+
+            if ($record->isIdentity()) {
+                $fields[] = 'redirect_uri';
+            }
+
             $configuration = $record->configuration ?? [];
             $updates = Arr::only($data, $fields);
 
@@ -181,6 +189,23 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
 
         if (($parts['scheme'] ?? null) !== 'https' || ! isset($parts['host']) || array_intersect(['user', 'pass', 'fragment'], array_keys($parts))) {
             $fail(__('sso.errors.https'));
+        }
+    }
+
+    private function validateCallbackUrl(string $attribute, mixed $value, Closure $fail): void
+    {
+        if (! is_string($value)) {
+            $fail(__('sso.errors.callback_url'));
+
+            return;
+        }
+
+        $url = str_starts_with($value, '/') && ! str_starts_with($value, '//') ? 'https://portal.invalid'.$value : $value;
+        $parts = filter_var($url, FILTER_VALIDATE_URL) ? parse_url($url) : false;
+
+        if (! in_array($parts['scheme'] ?? null, ['http', 'https'], true)
+            || array_intersect(['user', 'pass', 'fragment'], array_keys($parts))) {
+            $fail(__('sso.errors.callback_url'));
         }
     }
 

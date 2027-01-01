@@ -52,7 +52,15 @@ class SsoProvider extends Model
     public function callbackUrl(): string
     {
         if ($this->isIdentity()) {
-            return $this->configuration['redirect_uri'] ?? $this->portalUrl('auth.login.callback');
+            $callback = $this->configuration['redirect_uri'] ?? null;
+
+            if (blank($callback)) {
+                return $this->portalUrl('auth.login.callback');
+            }
+
+            return str_starts_with($callback, '/')
+                ? rtrim(config('app.url'), '/').'/'.ltrim($callback, '/')
+                : $callback;
         }
 
         return $this->portalUrl($this->protocol === self::SAML ? 'sso.saml.acs' : 'sso.oidc.callback');

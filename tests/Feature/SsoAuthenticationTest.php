@@ -48,6 +48,24 @@ function ssoAdmin(): User
     return $admin;
 }
 
+function ssoIdentityProvider(?string $callback): SsoProvider
+{
+    $provider = SsoProvider::query()->firstOrNew(['legacy_key' => SsoProvider::IDENTITY]);
+    $provider->fill([
+        'name' => 'EF Identity',
+        'protocol' => SsoProvider::OIDC,
+        'enabled' => true,
+        'configuration' => [
+            'discovery_url' => 'https://8.8.8.8/.well-known/openid-configuration',
+            'client_id' => 'portal',
+            'client_secret' => 'identity-test-secret',
+            'redirect_uri' => $callback,
+        ],
+    ])->save();
+
+    return $provider;
+}
+
 function ssoKeyMaterial(): array
 {
     $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
@@ -114,6 +132,55 @@ test('the login-settings permission alone cannot manage or test providers', func
     Livewire::test(ManageSsoProviders::class)->assertForbidden();
     $this->get(URL::temporarySignedRoute('sso.test', now()->addMinute(), $provider))->assertForbidden();
 });
+
+test('an administrator can correct or reset the EF Identity callback URL', function (): void {
+    config(['app.url' => 'https://portal.example.test']);
+    $provider = ssoIdentityProvider('/auth/callback');
+    $this->actingAs(ssoAdmin());
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    $page = Livewire::test(ManageSsoProviders::class)
+        ->mountTableAction('editProvider', $provider)
+        ->set('mountedActions.0.data.redirect_uri', 'https://portal.example.test/auth/callback#fragment')
+        ->callMountedTableAction()->assertHasErrors(['mountedActions.0.data.redirect_uri'])
+        ->set('mountedActions.0.data.redirect_uri', 'https://example.test/auth/callback')
+        ->callMountedTableAction()->assertHasNoErrors();
+
+    expect($provider->refresh()->callbackUrl())->toBe('https://example.test/auth/callback')
+        ->and($provider->configuration['client_secret'])->toBe('identity-test-secret');
+
+    $page->mountTableAction('editProvider', $provider)
+        ->set('mountedActions.0.data.redirect_uri', null)
+        ->callMountedTableAction()->assertHasNoErrors();
+
+    expect($provider->refresh()->callbackUrl())->toBe('https://portal.example.test/auth/callback');
+});
+
+test('EF Identity sends the same absolute callback in authorization and token requests', function (?string $stored, string $expected): void {
+    config(['app.url' => 'https://portal.example.test/']);
+    ssoIdentityProvider($stored);
+    $issuer = 'https://8.8.8.8';
+    Http::preventStrayRequests();
+    Http::fake([
+        $issuer.'/.well-known/openid-configuration' => Http::response([
+            'issuer' => $issuer,
+            'authorization_endpoint' => $issuer.'/authorize',
+            'token_endpoint' => $issuer.'/token',
+            'jwks_uri' => $issuer.'/jwks',
+        ]),
+        $issuer.'/token' => Http::response(['error' => 'invalid_grant'], 400),
+    ]);
+
+    $query = ssoQuery($this->get('/app/oauth/identity')->assertRedirect());
+    expect($query['redirect_uri'])->toBe($expected);
+
+    $this->get(route('auth.login.callback', ['state' => $query['state'], 'code' => 'test-code']))->assertRedirect();
+    Http::assertSent(fn ($request): bool => $request->url() === $issuer.'/token' && $request['redirect_uri'] === $expected);
+})->with([
+    'imported relative callback' => ['/auth/callback', 'https://portal.example.test/auth/callback'],
+    'explicit absolute callback' => ['https://example.test/auth/callback', 'https://example.test/auth/callback'],
+    'default callback' => [null, 'https://portal.example.test/auth/callback'],
+]);
 
 test('a real OIDC callback checks the signed token, PKCE and nonce', function (bool $validNonce): void {
     [$privateKey, , $rsa] = ssoKeyMaterial();
