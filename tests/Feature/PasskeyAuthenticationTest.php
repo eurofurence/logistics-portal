@@ -6,9 +6,11 @@ use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\ManagePasskeys;
 use App\Models\Permission;
 use App\Models\User;
+use App\Notifications\NewLoginWarning;
 use App\Settings\LoginSettings;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Spatie\LaravelPasskeys\Actions\FindPasskeyToAuthenticateAction;
 use Spatie\LaravelPasskeys\Models\Passkey;
@@ -58,6 +60,7 @@ test('rejects invalid assertions and consumes their challenge', function () {
 });
 
 test('logs in with a verified passkey when two factor authentication is disabled', function (string $panel) {
+    Notification::fake();
     $settings = app(LoginSettings::class);
     $settings->passkeys_enabled = true;
     $settings->whitelist_active = false;
@@ -72,6 +75,7 @@ test('logs in with a verified passkey when two factor authentication is disabled
         ->assertRedirect(Filament::getPanel($panel)->getUrl());
 
     $this->assertAuthenticatedAs($user);
+    Notification::assertSentToTimes($user, NewLoginWarning::class, 1);
     expect($user->fresh()->last_login)->not->toBeNull();
 })->with(['app', 'admin']);
 
