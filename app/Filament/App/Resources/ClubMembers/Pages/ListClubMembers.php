@@ -10,8 +10,6 @@ use Filament\Actions\CreateAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
-use Filament\Support\Components\Attributes\Unexposed;
-use Filament\Tables\Table;
 use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
 
@@ -19,21 +17,22 @@ class ListClubMembers extends ListRecords
 {
     protected static string $resource = ClubMemberResource::class;
 
-    #[Unexposed]
-    public function table(Table $table): Table
-    {
-        return $table->header(fn (): ?View => once(function (): ?View {
-            $count = app(ClubMemberRegistration::class)->pendingInvitationCount(auth()->user());
-
-            return $count === 0 ? null : view('filament.app.club-members.pending-invitations', [
-                'count' => $count,
-            ]);
-        }));
-    }
-
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('pendingInvitations')
+                ->label(__('members.pending_invitations'))
+                ->icon('heroicon-o-clock')
+                ->color('gray')
+                ->authorize('inviteNewMember', ClubMember::class)
+                ->modal()
+                ->modalSubmitAction(false)
+                ->modalCancelAction(fn (Action $action): Action => $action
+                    ->label(__('general.close'))
+                    ->icon('heroicon-o-x-mark'))
+                ->modalContent(fn (ClubMemberRegistration $registration): View => view('filament.app.club-members.pending-invitations', [
+                    'emails' => $registration->pendingInvitationEmails(auth()->user()),
+                ])),
             Action::make('inviteNewMember')
                 ->label(__('member-portal.invite_new_member'))
                 ->icon('heroicon-o-envelope')

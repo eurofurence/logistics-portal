@@ -21,6 +21,7 @@ return [
     'comment' => 'Kommentar',
     'status' => 'Status',
     'pending_invitations' => 'Offene Einladungen',
+    'no_pending_invitations' => 'Es gibt keine offenen Einladungen.',
     'invite_pending' => 'Einladung ausstehend',
     'planned' => 'Geplant',
     'missing_joined_at' => 'Eintrittsdatum fehlt',

@@ -21,6 +21,7 @@ return [
     'comment' => 'Comment',
     'status' => 'Status',
     'pending_invitations' => 'Pending invitations',
+    'no_pending_invitations' => 'There are no pending invitations.',
     'invite_pending' => 'Invite Pending',
     'planned' => 'Planned',
     'missing_joined_at' => 'Membership start date missing',
