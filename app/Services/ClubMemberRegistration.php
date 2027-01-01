@@ -23,6 +23,15 @@ use Throwable;
 
 class ClubMemberRegistration
 {
+    public function pendingInvitationCount(User $actor): int
+    {
+        if (Gate::forUser($actor)->denies('inviteNewMember', ClubMember::class)) {
+            return 0;
+        }
+
+        return $this->activeInvitations()->count();
+    }
+
     public function invite(string $email, User $actor): void
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);

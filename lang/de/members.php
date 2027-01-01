@@ -20,6 +20,8 @@ return [
     'left_at' => 'Austrittsdatum',
     'comment' => 'Kommentar',
     'status' => 'Status',
+    'pending_invitations' => 'Offene Einladungen',
+    'invite_pending' => 'Einladung ausstehend',
     'planned' => 'Geplant',
     'missing_joined_at' => 'Eintrittsdatum fehlt',
     'active' => 'Aktiv',

@@ -203,10 +203,13 @@ test('the member list sends invitations and only the latest link can register a 
     $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
     $this->actingAs($staff);
 
-    $list = Livewire::test(ListClubMembers::class)->assertActionVisible('inviteNewMember');
-    $list->callAction('inviteNewMember', ['email' => 'New.Member@example.com'])->assertNotified();
+    $list = Livewire::test(ListClubMembers::class)->assertActionVisible('inviteNewMember')
+        ->assertDontSee(__('members.invite_pending'));
+    $list->callAction('inviteNewMember', ['email' => 'New.Member@example.com'])->assertNotified()
+        ->assertSee('ID#1')->assertSee(__('members.invite_pending'));
     $obsolete = lastMemberPortalLink('registration');
-    $list->callAction('inviteNewMember', ['email' => 'new.member@example.com'])->assertNotified();
+    $list->callAction('inviteNewMember', ['email' => 'new.member@example.com'])->assertNotified()
+        ->assertSee('ID#1')->assertDontSee('ID#2');
     $secret = lastMemberPortalLink('registration');
 
     $this->assertDatabaseCount('club_members', 0);
@@ -256,6 +259,10 @@ test('the member list sends invitations and only the latest link can register a 
     $this->assertAuthenticatedAs($member->portalAccount, ClubMemberAccount::GUARD);
     $this->get(route('member-portal.profile'))->assertInertia(fn (AssertableInertia $page) => $page
         ->where('profile.birth_date', '2000-02-29'));
+
+    $this->actingAs($staff, 'web');
+    Livewire::test(ListClubMembers::class)->assertCanSeeTableRecords([$member])
+        ->assertDontSee(__('members.invite_pending'));
 });
 
 test('a rejected confirmation email preserves the registration and logs the SMTP code', function (): void {
@@ -299,7 +306,8 @@ test('an invitation cannot register a duplicate sona name or be redeemed after e
     Mail::fake();
     $this->freezeTime();
     ClubMember::factory()->create(['sona_name' => 'Silver Fox']);
-    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    $inviter = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $this->actingAs($inviter);
     Livewire::test(ListClubMembers::class)->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
 
     $registration = route('member-portal.registration.redeem');
@@ -311,7 +319,13 @@ test('an invitation cannot register a duplicate sona name or be redeemed after e
     ];
     $this->post($registration, $data)->assertSessionHasErrors('sona_name');
 
+    $this->actingAs(memberPortalStaff(['view-any', 'view']));
+    Livewire::test(ListClubMembers::class)->assertDontSee(__('members.invite_pending'));
+
     $this->travel(48)->hours();
+    $this->actingAs($inviter);
+    Livewire::test(ListClubMembers::class)->assertDontSee(__('members.invite_pending'));
+
     $this->postJson(route('member-portal.registration.check'), ['token' => $data['token']])
         ->assertUnprocessable()->assertJsonValidationErrors('token');
     $this->post($registration, [...$data, 'sona_name' => 'New Fox'])->assertSessionHasErrors('token');

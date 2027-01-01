@@ -20,6 +20,8 @@ return [
     'left_at' => 'Leaving date',
     'comment' => 'Comment',
     'status' => 'Status',
+    'pending_invitations' => 'Pending invitations',
+    'invite_pending' => 'Invite Pending',
     'planned' => 'Planned',
     'missing_joined_at' => 'Membership start date missing',
     'active' => 'Active',

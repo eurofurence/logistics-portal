@@ -10,11 +10,26 @@ use Filament\Actions\CreateAction;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ListRecords;
+use Filament\Support\Components\Attributes\Unexposed;
+use Filament\Tables\Table;
+use Illuminate\Contracts\View\View;
 use Illuminate\Validation\ValidationException;
 
 class ListClubMembers extends ListRecords
 {
     protected static string $resource = ClubMemberResource::class;
+
+    #[Unexposed]
+    public function table(Table $table): Table
+    {
+        return $table->header(fn (): ?View => once(function (): ?View {
+            $count = app(ClubMemberRegistration::class)->pendingInvitationCount(auth()->user());
+
+            return $count === 0 ? null : view('filament.app.club-members.pending-invitations', [
+                'count' => $count,
+            ]);
+        }));
+    }
 
     protected function getHeaderActions(): array
     {
