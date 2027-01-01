@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
 
 class RouteServiceProvider extends ServiceProvider
 {
@@ -49,6 +50,9 @@ class RouteServiceProvider extends ServiceProvider
             ->by((string) ($request->user(ClubMemberAccount::GUARD)?->getAuthIdentifier() ?? $request->ip())));
 
         $this->routes(function () {
+            Route::get('/up', fn (): Response => response('OK', 200, ['Content-Type' => 'text/plain']))
+                ->name('health.up');
+
             Route::middleware('api')
                 ->prefix('api')
                 ->group(base_path('routes/api.php'));
