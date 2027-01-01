@@ -8,7 +8,7 @@
     ],
     "license": "MIT",
     "require": {
-        "php": "^8.4",
+        "php": "^8.5",
         "althinect/filament-spatie-roles-permissions": "^3.3",
         "awcodes/filament-versions": "*",
         "awcodes/shout": "^3.0",
@@ -119,7 +119,7 @@
         },
         "platform": {
             "ext-pcntl": "10.0",
-            "ext-posix": "8.4"
+            "ext-posix": "8.5"
         },
         "block-insecure": false,
         "audit": {
