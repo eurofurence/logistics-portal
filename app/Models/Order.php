@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Settings\GeneralSettings;
 use Carbon\Carbon;
 use Exception;
 use Filament\Actions\Action;
@@ -260,6 +261,7 @@ class Order extends Model implements HasMedia
         });
 
         static::creating(function ($model) {
+            $model->currency ??= $model->directoryArticle?->currency ?? app(GeneralSettings::class)->system_currency;
             $model->added_by = Auth::user()->id;
             $model->edited_by = Auth::user()->id;
 
@@ -354,6 +356,7 @@ class Order extends Model implements HasMedia
         $query = Order::where('order_article_id', $model->order_article_id)
             ->where('department_id', $model->department_id)
             ->where('order_event_id', $model->order_event_id)
+            ->where('currency', $model->currency)
             ->where('status', 'open');
 
         if ($model->exists) {

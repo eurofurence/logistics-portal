@@ -3,8 +3,11 @@
 use App\Filament\App\Resources\OrderArticles\Pages\ViewOrderArticle;
 use App\Filament\App\Resources\Wishlists\Pages\CreateWishlist;
 use App\Filament\App\Resources\Wishlists\Pages\ListWishlists;
+use App\Filament\App\Resources\Wishlists\WishlistResource;
+use App\Models\Department;
 use App\Models\OrderArticle;
 use App\Models\Permission;
+use App\Models\Role;
 use App\Models\User;
 use App\Models\Wishlist;
 use Filament\Facades\Filament;
@@ -72,6 +75,26 @@ test('forbids opening the wishlist overview without permissions', function () {
     $this->actingAs(wishlistUser([]));
 
     Livewire::test(ListWishlists::class)->assertForbidden();
+});
+
+test('shows the wishlist overview to users with wishlist read permissions from a department role', function () {
+    $user = wishlistUser([]);
+    $role = Role::factory()->create();
+    $role->givePermissionTo(
+        Permission::findOrCreate('view-any-Wishlist', 'web'),
+        Permission::findOrCreate('view-Wishlist', 'web'),
+    );
+    $department = Department::factory()->create();
+    $user->departmentMemberships()->create(['department_id' => $department->id, 'role_id' => $role->id]);
+    $wishlist = Wishlist::factory()->for($user)->create(['name' => 'My department role wishlist']);
+    $privateWishlist = Wishlist::factory()->create(['name' => 'Unshared private wishlist']);
+    $this->actingAs($user);
+
+    expect(WishlistResource::canAccess())->toBeTrue();
+    Livewire::test(ListWishlists::class)
+        ->assertOk()
+        ->assertSee($wishlist->name)
+        ->assertDontSee($privateWishlist->name);
 });
 
 test('hides the add to wishlist action without wishlist permissions', function () {

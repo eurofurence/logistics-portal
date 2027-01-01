@@ -2,15 +2,22 @@
 
 namespace App\Http\Middleware;
 
+use Illuminate\Contracts\Cache\Factory as CacheFactory;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Session\SessionManager;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\Response;
 
 class StartWebSession extends StartSession
 {
     public const MEMBER_COOKIE_SUFFIX = '_members';
+
+    public function __construct(SessionManager $manager, CacheFactory $cache)
+    {
+        parent::__construct($manager, fn (): CacheFactory => $cache);
+    }
 
     public static function memberCookiePath(Request $request): string
     {

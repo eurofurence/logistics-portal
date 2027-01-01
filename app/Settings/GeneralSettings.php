@@ -6,6 +6,17 @@ use Spatie\LaravelSettings\Settings;
 
 class GeneralSettings extends Settings
 {
+    public const CURRENCIES = [
+        'EUR' => 'Euro', 'USD' => 'US Dollar', 'GBP' => 'British Pound', 'JPY' => 'Japanese Yen',
+        'CHF' => 'Swiss Franc', 'CAD' => 'Canadian Dollar', 'AUD' => 'Australian Dollar', 'NZD' => 'New Zealand Dollar',
+        'CNY' => 'Chinese Yuan', 'INR' => 'Indian Rupee', 'BRL' => 'Brazilian Real', 'ZAR' => 'South African Rand',
+        'KRW' => 'South Korean Won', 'MXN' => 'Mexican Peso', 'SEK' => 'Swedish Krona', 'NOK' => 'Norwegian Krone',
+        'DKK' => 'Danish Krone', 'PLN' => 'Polish Zloty', 'TRY' => 'Turkish Lira', 'SGD' => 'Singapore Dollar',
+        'HKD' => 'Hong Kong Dollar', 'THB' => 'Thai Baht', 'IDR' => 'Indonesian Rupiah', 'MYR' => 'Malaysian Ringgit',
+    ];
+
+    public string $system_currency = 'EUR';
+
     public string $timezone = 'Europe/Berlin';
 
     public string $default_locale = 'en';
@@ -55,6 +66,18 @@ class GeneralSettings extends Settings
     public function displayName(): string
     {
         return filled($this->site_name) ? $this->site_name : config('app.name');
+    }
+
+    /** @return array<string, string> */
+    public static function currencyOptions(): array
+    {
+        $options = [];
+
+        foreach (self::CURRENCIES as $code => $name) {
+            $options[$code] = $code.' – '.$name;
+        }
+
+        return $options;
     }
 
     public static function group(): string

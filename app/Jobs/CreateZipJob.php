@@ -74,7 +74,8 @@ class CreateZipJob implements ShouldQueue
                 $infoContent .= __('general.advance_payment').': '.$bill->advance_payment_value."\n";
                 $infoContent .= __('general.advance_payment_to').': '.$bill->advance_payment_receiver."\n";
                 $infoContent .= __('general.repayment_method').': '.$bill->repayment_method."\n";
-                $infoContent .= __('general.exchange_rate').': '.$bill->exchange_rate."\n";
+                $infoContent .= __('general.bill_settlement_currency').': '.$bill->settlement_currency."\n";
+                $infoContent .= __('general.exchange_rate').': '.$bill->exchangeRateDescription()."\n";
                 $infoContent .= __('general.reimbursement_to_invoice_issuer').': '.($bill->reimbursement_to_invoice_issuer ? __('general.yes') : __('general.no'))."\n";
                 $infoContent .= __('general.added_by').': '.($bill->addedBy ? $bill->addedBy->name : 'N/A')."\n";
                 $infoContent .= __('general.edited_by').': '.($bill->editedBy ? $bill->editedBy->name : 'N/A')."\n";

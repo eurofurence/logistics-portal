@@ -15,6 +15,10 @@
         @apply rounded-sm font-medium text-teal-800 underline underline-offset-4 hover:text-teal-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800 dark:text-teal-300 dark:hover:text-teal-200 dark:focus-visible:outline-teal-300;
     }
 
+    .portal-header .portal-link {
+        @apply text-teal-200 hover:text-white focus-visible:outline-teal-200 dark:text-teal-300 dark:hover:text-teal-200 dark:focus-visible:outline-teal-300;
+    }
+
     .portal-input {
         @apply mt-1.5 block min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-base text-slate-900 shadow-xs focus:border-teal-700 focus:outline-2 focus:outline-offset-1 focus:outline-teal-700 aria-invalid:border-red-600 dark:border-slate-600 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-teal-300 dark:focus:outline-teal-300 dark:aria-invalid:border-red-400;
     }

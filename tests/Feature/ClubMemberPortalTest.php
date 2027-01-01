@@ -1,7 +1,9 @@
 <?php
 
+use App\Actions\FindClubMemberPasskey;
 use App\Filament\Admin\Pages\ManageTheme;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
+use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
 use App\Filament\App\Resources\ClubMembers\Pages\ViewClubMember;
 use App\Filament\App\Resources\ClubMembers\RelationManagers\ChangesRelationManager;
 use App\Http\Middleware\StartWebSession;
@@ -9,6 +11,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
+use App\Models\ClubMemberPasskey;
 use App\Models\ClubMemberToken;
 use App\Models\Permission;
 use App\Models\Role;
@@ -16,17 +19,21 @@ use App\Models\User;
 use App\Notifications\ClubMemberProfileChanged;
 use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
+use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Facades\Filament;
+use Filament\Notifications\Notification as FilamentNotification;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 use Livewire\Livewire;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 
 beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('app'));
@@ -51,6 +58,80 @@ function lastMemberPortalLink(string $purpose): string
 
     return Str::after($mail->url, '#token=');
 }
+
+test('members confirm authenticator setup and can sign in using a single-use recovery code', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $credentials = ['login_id' => $account->member->sona_name, 'password' => 'member-password-test'];
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.profile'));
+
+    $setup = $this->postJson(route('member-portal.security.authenticator.setup'), ['current_password' => 'member-password-test'])
+        ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json();
+    expect($setup['qr'])->toStartWith('data:image/');
+    expect($account->refresh()->getAppAuthenticationSecret())->toBeNull();
+    $code = AppAuthentication::make()->getCurrentCode($account, $setup['secret']);
+    $codes = $this->postJson(route('member-portal.security.authenticator.enable'), ['code' => $code])->assertOk()->json('codes');
+    expect($codes)->not->toBeEmpty();
+    expect($account->refresh()->getAppAuthenticationSecret())->toBe($setup['secret']);
+    expect($account->getRawOriginal('app_authentication_secret'))->not->toBe($setup['secret']);
+    expect($account->getAppAuthenticationRecoveryCodes())->not->toContain($codes[0]);
+
+    $this->post(route('member-portal.logout'));
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.challenge'));
+    $this->assertGuest(ClubMemberAccount::GUARD);
+    $this->get(route('member-portal.profile'))->assertRedirect(route('member-portal.login'));
+    $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($account, ClubMemberAccount::GUARD);
+    $this->post(route('member-portal.logout'));
+    $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.challenge'));
+    $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertSessionHasErrors('code');
+    $this->assertGuest(ClubMemberAccount::GUARD);
+});
+
+test('a verified passkey still requires an enabled authenticator before granting member access', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $authentication = AppAuthentication::make();
+    $account->saveAppAuthenticationSecret($authentication->generateSecret());
+    $passkey = ClubMemberPasskey::factory()->for($account, 'authenticatable')->create();
+    $credential = '{"id":"test-credential"}';
+
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])->assertUnprocessable();
+    $this->postJson(route('member-portal.passkey.options'))->assertOk()->assertJsonPath('userVerification', 'required');
+    $this->mock(FindClubMemberPasskey::class)->shouldReceive('execute')->once()->andReturn($passkey);
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])
+        ->assertOk()->assertJsonPath('redirect', route('member-portal.challenge'));
+    $this->assertGuest(ClubMemberAccount::GUARD);
+    $this->postJson(route('member-portal.passkey.login'), ['credential' => $credential])->assertUnprocessable();
+
+    $this->post(route('member-portal.challenge.verify'), ['code' => $authentication->getCurrentCode($account)])
+        ->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($account, ClubMemberAccount::GUARD);
+});
+
+test('passkey setup requires the current password and removal is limited to the member’s own credentials', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $ownPasskey = ClubMemberPasskey::factory()->for($account, 'authenticatable')->create();
+    expect($ownPasskey->refresh()->credential_id)->toBe(ClubMemberPasskey::encodeCredentialId($ownPasskey->data->publicKeyCredentialId));
+    $otherAccount = ClubMemberAccount::factory()->create();
+    $otherPasskey = ClubMemberPasskey::factory()->for($otherAccount, 'authenticatable')->create();
+    $this->post(route('member-portal.authenticate'), [
+        'login_id' => $account->member->sona_name,
+        'password' => 'member-password-test',
+    ])->assertRedirect(route('member-portal.profile'));
+
+    $options = route('member-portal.security.passkeys.options');
+    $this->postJson($options, ['current_password' => 'incorrect'])->assertUnprocessable()->assertJsonValidationErrors('current_password');
+    $this->postJson($options, ['current_password' => 'member-password-test'])->assertOk()
+        ->assertJsonPath('user.name', $account->member->sona_name)
+        ->assertJsonPath('authenticatorSelection.userVerification', 'required');
+    $this->postJson(route('member-portal.security.passkeys.store'), ['name' => 'Invalid', 'credential' => '{}'])
+        ->assertUnprocessable()->assertJsonValidationErrors('credential');
+    $this->deleteJson(route('member-portal.security.passkeys.destroy', $otherPasskey), ['current_password' => 'member-password-test'])
+        ->assertNotFound();
+    $this->deleteJson(route('member-portal.security.passkeys.destroy', $ownPasskey), ['current_password' => 'member-password-test'])
+        ->assertOk();
+    $this->assertModelMissing($ownPasskey);
+    $this->assertModelExists($otherPasskey);
+});
 
 test('member language selection persists across portal pages and validates supported languages', function (): void {
     $previousLocale = app()->getLocale();
@@ -116,6 +197,160 @@ test('the panel and member portal can be used in parallel in the same browser', 
     $newRequest();
     $this->get($panelUrl)->assertRedirect();
 });
+
+test('the member list sends invitations and only the latest link can register a new member', function (): void {
+    Mail::fake();
+    $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $this->actingAs($staff);
+
+    $list = Livewire::test(ListClubMembers::class)->assertActionVisible('inviteNewMember');
+    $list->callAction('inviteNewMember', ['email' => 'New.Member@example.com'])->assertNotified();
+    $obsolete = lastMemberPortalLink('registration');
+    $list->callAction('inviteNewMember', ['email' => 'new.member@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    $this->assertDatabaseCount('club_members', 0);
+    $this->assertDatabaseCount('club_member_invitations', 1);
+    $this->get(route('member-portal.registration'))->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('ClubMembers/Access')->where('mode', 'registration')->missing('auth'));
+
+    $check = route('member-portal.registration.check');
+    $this->postJson($check, ['token' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->postJson($check, ['token' => $obsolete])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->postJson($check, ['token' => $secret])->assertNoContent();
+
+    $registration = route('member-portal.registration.redeem');
+    $profile = [
+        'sona_name' => 'Silver Fox',
+        'first_name' => 'Alex',
+        'city' => 'Berlin',
+        'birth_date' => '29.02.2000',
+        'email' => 'different@example.com',
+        'joined_at' => '2000-01-01',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ];
+
+    $this->post($registration, ['token' => $obsolete, ...$profile])->assertSessionHasErrors('token');
+    $this->post($registration, ['token' => $secret, ...$profile, 'password_confirmation' => 'wrong'])->assertSessionHasErrors('password');
+    $this->post($registration, ['token' => $secret, ...$profile, 'birth_date' => '31.02.2000'])->assertSessionHasErrors('birth_date');
+    $this->assertDatabaseCount('club_members', 0);
+
+    $this->post($registration, ['token' => $secret, ...$profile])->assertRedirect(route('member-portal.login'));
+    $member = ClubMember::query()->sole();
+    expect($member->email)->toBe('new.member@example.com')
+        ->and($member->first_name)->toBe('Alex')
+        ->and($member->city)->toBe('Berlin')
+        ->and($member->birth_date?->toDateString())->toBe('2000-02-29')
+        ->and($member->canUsePortal())->toBeTrue();
+
+    $this->postJson($check, ['token' => $secret])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->post($registration, ['token' => $secret, ...$profile])->assertSessionHasErrors('token');
+    $this->assertDatabaseCount('club_member_invitations', 0);
+    Mail::assertSentCount(3);
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'registration-confirmed'
+        && $mail->hasTo('new.member@example.com'));
+
+    $this->post(route('member-portal.authenticate'), ['login_id' => 'Silver Fox', 'password' => $profile['password']])
+        ->assertRedirect(route('member-portal.profile'));
+    $this->assertAuthenticatedAs($member->portalAccount, ClubMemberAccount::GUARD);
+    $this->get(route('member-portal.profile'))->assertInertia(fn (AssertableInertia $page) => $page
+        ->where('profile.birth_date', '2000-02-29'));
+});
+
+test('a rejected confirmation email preserves the registration and logs the SMTP code', function (): void {
+    Mail::fake();
+    Log::spy();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    Livewire::test(ListClubMembers::class)->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    Mail::shouldReceive('to')->once()->with('new@example.com')
+        ->andThrow(new UnexpectedResponseException('Test SMTP rejection', 550));
+
+    $this->post(route('member-portal.registration.redeem'), [
+        'token' => $secret,
+        'sona_name' => 'New Fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ])->assertRedirect(route('member-portal.login'))
+        ->assertSessionHas('member_portal_status', __('member-portal.registration_confirmation_failed'));
+
+    $this->assertDatabaseCount('club_member_accounts', 1);
+    $this->assertDatabaseCount('club_member_invitations', 0);
+    Log::shouldHaveReceived('warning')->once()->with('Club member registration email delivery failed', [
+        'purpose' => 'registration-confirmed',
+        'exception' => UnexpectedResponseException::class,
+        'smtp_code' => 550,
+    ]);
+});
+
+test('creating members and sending portal invitations both require permission to invite from the member list', function (string $permission): void {
+    Mail::fake();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', $permission]));
+
+    Livewire::test(ListClubMembers::class)->assertActionHidden('inviteNewMember');
+
+    Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_invitations', 0);
+})->with(['create', 'send-portal-invitation']);
+
+test('an invitation cannot register a duplicate sona name or be redeemed after expiry', function (): void {
+    Mail::fake();
+    $this->freezeTime();
+    ClubMember::factory()->create(['sona_name' => 'Silver Fox']);
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    Livewire::test(ListClubMembers::class)->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+
+    $registration = route('member-portal.registration.redeem');
+    $data = [
+        'token' => lastMemberPortalLink('registration'),
+        'sona_name' => 'silver fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ];
+    $this->post($registration, $data)->assertSessionHasErrors('sona_name');
+
+    $this->travel(48)->hours();
+    $this->postJson(route('member-portal.registration.check'), ['token' => $data['token']])
+        ->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->post($registration, [...$data, 'sona_name' => 'New Fox'])->assertSessionHasErrors('token');
+    $this->assertDatabaseCount('club_members', 1);
+    Mail::assertSentCount(1);
+});
+
+test('a failed resend leaves the last delivered registration link usable and reports matching deleted members', function (?string $deletedMemberEmail, ?string $hint): void {
+    $mail = Mail::fake();
+    if ($deletedMemberEmail !== null) {
+        ClubMember::factory()->create(['email' => $deletedMemberEmail, 'deleted_at' => now()]);
+    }
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']));
+    $list = Livewire::test(ListClubMembers::class);
+    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified();
+    $secret = lastMemberPortalLink('registration');
+
+    Mail::shouldReceive('to')->once()->with('new@example.com')->andThrow(new RuntimeException('Mail delivery failed'));
+    $notification = FilamentNotification::make()->title(__('members.mail_failed'))->danger();
+    if ($hint !== null) {
+        $notification->body(__($hint));
+    }
+    $list->callAction('inviteNewMember', ['email' => 'new@example.com'])->assertNotified($notification);
+
+    Mail::swap($mail);
+    $this->post(route('member-portal.registration.redeem'), [
+        'token' => $secret,
+        'sona_name' => 'New Fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ])->assertRedirect(route('member-portal.login'));
+
+    Mail::assertSentCount(2);
+    expect(ClubMember::query()->count())->toBe(1);
+})->with([
+    'no deleted member' => [null, null],
+    'different address in the recycle bin' => ['other@example.com', null],
+    'matching address in the recycle bin' => ['NEW@example.com', 'member-portal.invitation_deleted_member_hint'],
+]);
 
 test('staff can invite two distinct accounts with the same address and only the latest link activates a member', function (): void {
     Mail::fake();
@@ -219,10 +454,54 @@ test('login follows the current sona name and rejects ambiguous names', function
     ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'silver fox']), 'member')->create();
     $this->post(route('member-portal.authenticate'), ['login_id' => 'Silver Fox', 'password' => 'member-password-test'])
         ->assertSessionHasErrors('login_id');
+});
 
+test('password reset ignores deleted members with the same sona name', function (): void {
     Mail::fake();
-    $this->post(route('member-portal.request-reset'), ['login_id' => 'Silver Fox'])->assertSessionHasNoErrors();
+    $deleted = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'Silver Fox']), 'member')->create();
+    $active = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'silver fox']), 'member')->create();
+    $deleted->member->delete();
+
+    $this->post(route('member-portal.request-reset'), ['login_id' => '  SILVER FOX  '])
+        ->assertRedirect(route('member-portal.forgot-password'))->assertSessionHasNoErrors();
+
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === ClubMemberToken::RESET
+        && $mail->hasTo($active->member->email));
+    Mail::assertSentCount(1);
+    expect($active->tokens()->sole()->purpose)->toBe(ClubMemberToken::RESET)
+        ->and($deleted->tokens()->exists())->toBeFalse();
+});
+
+test('password reset asks for the account email when active sona names match', function (): void {
+    Mail::fake();
+    $first = ClubMemberAccount::factory()->for(ClubMember::factory()->create(['sona_name' => 'Silver Fox']), 'member')->create();
+    $second = ClubMemberAccount::factory()->for(ClubMember::factory()->create([
+        'sona_name' => 'silver fox', 'email' => 'second@example.com',
+    ]), 'member')->create();
+    $url = route('member-portal.request-reset');
+    $form = route('member-portal.forgot-password');
+    $name = ['login_id' => 'Silver Fox'];
+
+    $this->from($form)->post($url, $name)
+        ->assertRedirect($form)->assertSessionHasErrors(['email' => __('member-portal.reset_email_required')]);
+    $this->get($form)->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('ClubMembers/Access')->where('errors.email', __('member-portal.reset_email_required')));
     Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_tokens', 0);
+
+    $this->post($url, [...$name, 'email' => 'unrelated@example.com'])
+        ->assertRedirect($form)->assertSessionHas('member_portal_status', __('member-portal.reset_requested'));
+    Mail::assertNothingSent();
+    $this->assertDatabaseCount('club_member_tokens', 0);
+
+    $this->post($url, [...$name, 'email' => 'SECOND@example.com'])
+        ->assertRedirect($form)->assertSessionHasNoErrors();
+
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === ClubMemberToken::RESET
+        && $mail->hasTo('second@example.com'));
+    Mail::assertSentCount(1);
+    expect($second->tokens()->sole()->purpose)->toBe(ClubMemberToken::RESET)
+        ->and($first->tokens()->exists())->toBeFalse();
 });
 
 test('invitation permission and active membership control the Filament action', function (): void {
@@ -285,7 +564,9 @@ test('a member can edit only their own profile and managers receive one notifica
         ->and($change->getRawOriginal('new_value'))->not->toBe('Updated first');
 
     foreach ([$direct, $viaRole, $master] as $recipient) {
-        Notification::assertSentTo($recipient, ClubMemberProfileChanged::class, function (ClubMemberProfileChanged $notice, array $channels) use ($member): bool {
+        Notification::assertSentTo($recipient, ClubMemberProfileChanged::class, function (ClubMemberProfileChanged $notice, array $channels) use ($member, $recipient): bool {
+            expect($notice->toMail($recipient)->subject)->toContain($member->sona_name);
+
             return $notice->memberId === $member->id && $notice->fields === ['first_name', 'city'] && $channels === ['database', 'mail'];
         });
     }

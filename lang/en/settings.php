@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'features' => 'Features',
+    'bill_features' => 'Bills',
+    'system_currency' => 'System currency',
+    'system_currency_help' => 'Default for new bills, orders and prices. Existing amounts keep their currency.',
+    'foreign_currency_bills' => 'Allow foreign-currency bills and exchange rate lookup',
+    'foreign_currency_bills_help' => 'When disabled, new bills can only be submitted in the system currency.',
     'passkey_placeholder' => 'For example: laptop or smartphone',
     'add_passkey' => 'Add passkey',
     'empty_passkeys' => 'No passkeys set up yet',
@@ -46,6 +52,9 @@ return [
     'logo_help' => 'PNG, JPEG or WebP, up to 2 MB. Remove the image to restore the default logo.',
     'activate_whitelist' => 'Activate whitelist',
     'login' => 'Login',
+    'security' => 'Security',
+    'failed_login_lockout_threshold' => 'Failed sign-ins before locking an account',
+    'failed_login_lockout_threshold_help' => 'Set to 0 to disable automatic account locking. Failed sign-ins still trigger security emails.',
     'theme' => 'Theme',
     'primary_color' => 'Primary color',
 ];

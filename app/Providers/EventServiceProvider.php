@@ -4,11 +4,14 @@ namespace App\Providers;
 
 use App\Events\BillCreated;
 use App\Events\BillStatusChanged;
+use App\Listeners\RecordFailedLogin;
 use App\Listeners\RemovePushSubscriptionOnLogout;
 use App\Listeners\SendBillCreatedNotification;
 use App\Listeners\SendBillStatusChangedNotification;
 use App\Listeners\SendDatabaseNotificationPush;
+use App\Listeners\SendNewLoginWarning;
 use App\Listeners\UpdateLastLogin;
+use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Events\Registered;
@@ -27,7 +30,9 @@ class EventServiceProvider extends ServiceProvider
     protected $listen = [
         NotificationSent::class => [SendDatabaseNotificationPush::class],
         Logout::class => [RemovePushSubscriptionOnLogout::class],
+        Failed::class => [RecordFailedLogin::class],
         Login::class => [
+            SendNewLoginWarning::class,
             UpdateLastLogin::class,
         ],
         Registered::class => [

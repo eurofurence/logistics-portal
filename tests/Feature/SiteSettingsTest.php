@@ -1,11 +1,13 @@
 <?php
 
+use App\Filament\Admin\Pages\ManageFeatures;
 use App\Filament\Admin\Pages\ManageGeneral;
 use App\Filament\Admin\Pages\ManageTheme;
 use App\Models\Permission;
 use App\Models\User;
 use App\Notifications\GeneralNotification;
 use App\Notifications\OrderApprovalReminder;
+use App\Settings\FeatureSettings;
 use App\Settings\GeneralSettings;
 use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
@@ -20,6 +22,64 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Spatie\LaravelSettings\SettingsRepositories\SettingsRepository;
+
+test('retrying the currency settings migration preserves saved values and creates missing settings', function (?string $existingCurrency): void {
+    $repository = app(SettingsRepository::class);
+    $repository->updatePropertiesPayload('features', ['foreign_currency_bills' => false]);
+
+    if ($existingCurrency === null) {
+        $repository->deleteProperty('general', 'system_currency');
+    } else {
+        $repository->updatePropertiesPayload('general', ['system_currency' => $existingCurrency]);
+    }
+
+    $migration = require database_path('settings/2027_01_01_145213_add_system_currency_and_bill_features.php');
+    $migration->up();
+
+    expect($repository->getPropertyPayload('general', 'system_currency'))->toBe($existingCurrency ?? 'EUR')
+        ->and($repository->getPropertyPayload('features', 'foreign_currency_bills'))->toBeFalse();
+})->with([
+    'currency missing after interruption' => [null],
+    'both settings already exist' => ['CHF'],
+]);
+
+test('currency settings permission separates currency controls from general settings', function (): void {
+    $user = User::factory()->create();
+    $user->givePermissionTo(Permission::findOrCreate('access-adminpanel', 'web'));
+    $this->actingAs($user);
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+
+    Livewire::test(ManageFeatures::class)->assertForbidden();
+    Livewire::test(ManageGeneral::class)->assertForbidden();
+
+    $generalPermission = Permission::findByName('access-general-settings', 'web');
+    $user->givePermissionTo($generalPermission);
+
+    Livewire::test(ManageFeatures::class)->assertForbidden();
+    Livewire::test(ManageGeneral::class)->assertSet('data.system_currency', null)
+        ->assertFormFieldIsHidden('system_currency')
+        ->set('data.system_currency', 'CHF')->set('data.site_name', 'General Settings Site')
+        ->call('save')->assertHasNoFormErrors();
+    expect(app(GeneralSettings::class)->refresh()->system_currency)->toBe('EUR');
+
+    $user->revokePermissionTo($generalPermission);
+    $user->givePermissionTo(Permission::findByName(ManageFeatures::PERMISSION, 'web'));
+
+    Livewire::test(ManageGeneral::class)->assertFormSet(['system_currency' => 'EUR'])
+        ->assertSet('data.site_name', null)->assertFormFieldIsHidden('site_name')
+        ->set('data.system_currency', 'ZZZ')->call('save')->assertHasFormErrors(['system_currency'])
+        ->set('data.site_name', 'Unauthorized Site')->set('data.system_currency', 'CHF')
+        ->call('save')->assertHasNoFormErrors();
+
+    Livewire::test(ManageFeatures::class)->assertFormSet(['foreign_currency_bills' => true])
+        ->assertSee(__('settings.bill_features'))->set('data.foreign_currency_bills', false)
+        ->call('save')->assertHasNoFormErrors();
+
+    expect(app(GeneralSettings::class)->refresh()->system_currency)->toBe('CHF')
+        ->and(app(GeneralSettings::class)->site_name)->toBe('General Settings Site')
+        ->and(app(FeatureSettings::class)->refresh()->foreign_currency_bills)->toBeFalse();
+});
 
 test('updates the dashboard navigation link from general settings', function () {
     $user = User::factory()->create();

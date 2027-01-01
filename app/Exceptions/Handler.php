@@ -17,6 +17,8 @@ class Handler extends ExceptionHandler
         'password',
         'password_confirmation',
         'token',
+        'code',
+        'credential',
     ];
 
     /**

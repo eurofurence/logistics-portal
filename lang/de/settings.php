@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'features' => 'Funktionen',
+    'bill_features' => 'Rechnungen',
+    'system_currency' => 'Systemwährung',
+    'system_currency_help' => 'Standard für neue Rechnungen, Bestellungen und Preise. Bestehende Beträge behalten ihre Währung.',
+    'foreign_currency_bills' => 'Fremdwährungsbelege und Wechselkursabruf erlauben',
+    'foreign_currency_bills_help' => 'Wenn deaktiviert, können neue Rechnungen nur in der Systemwährung eingereicht werden.',
     'passkey_placeholder' => 'Zum Beispiel: Laptop oder Smartphone',
     'add_passkey' => 'Passkey hinzufügen',
     'empty_passkeys' => 'Noch keine Passkeys eingerichtet',
@@ -46,6 +52,9 @@ return [
     'logo_help' => 'PNG, JPEG oder WebP, bis 2 MB. Bild entfernen, um das Standardlogo wiederherzustellen.',
     'activate_whitelist' => 'Whitelist aktivieren',
     'login' => 'Login',
+    'security' => 'Sicherheit',
+    'failed_login_lockout_threshold' => 'Fehlversuche bis zur Kontosperre',
+    'failed_login_lockout_threshold_help' => 'Mit 0 deaktivierst du die automatische Kontosperre. Sicherheits-E-Mails bei Fehlversuchen werden weiterhin versendet.',
     'theme' => 'Aussehen',
     'primary_color' => 'Primäre Farbe',
 ];

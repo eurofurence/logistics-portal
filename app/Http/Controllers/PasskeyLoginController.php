@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\LoginMethod;
 use App\Models\User;
 use App\Models\Whitelist;
 use App\Settings\LoginSettings;
@@ -46,7 +47,7 @@ class PasskeyLoginController extends AuthenticateUsingPasskeyController
             return $this->invalidPasskeyResponse();
         }
 
-        $request->session()->forget('passkeys.redirect');
+        $request->session()->forget(['passkeys.redirect', 'sso.pending']);
 
         if (MultiFactorChallenge::make()->hasEnabledProviders($user)) {
             $request->session()->put('passkeys.pending', [
@@ -60,6 +61,7 @@ class PasskeyLoginController extends AuthenticateUsingPasskeyController
             return redirect()->to($panel->getLoginUrl());
         }
 
+        LoginMethod::Passkey->forCurrentRequest();
         auth($panel->getAuthGuard())->login($user, $request->boolean('remember'));
         $request->session()->regenerate();
         $this->firePasskeyEvent($passkey, $request);

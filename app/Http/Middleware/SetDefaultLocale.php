@@ -16,6 +16,10 @@ class SetDefaultLocale
      */
     public function handle(Request $request, Closure $next): Response
     {
+        if ($request->is('up') && in_array($request->method(), ['GET', 'HEAD'], true)) {
+            return $next($request);
+        }
+
         $previousLocale = app()->getLocale();
         app()->setLocale(app(GeneralSettings::class)->default_locale);
 

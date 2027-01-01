@@ -5,8 +5,10 @@ use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
 use App\Models\Permission;
 use App\Models\User;
+use App\Notifications\FailedLoginWarning;
 use App\Settings\LoginSettings;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 
 test('two factor authentication is disabled by default', function () {
@@ -39,6 +41,7 @@ test('requires a second factor only when globally enabled', function (string $pa
 })->with(['app', 'admin'])->with([true, false]);
 
 test('rejects an invalid second factor before authenticating', function (string $panel) {
+    Notification::fake();
     Filament::setCurrentPanel(Filament::getPanel($panel));
     $settings = app(LoginSettings::class);
     $settings->two_factor_enabled = true;
@@ -56,6 +59,8 @@ test('rejects an invalid second factor before authenticating', function (string 
         ->assertHasErrors(['data.multiFactor.app.code']);
 
     $this->assertGuest();
+    expect($user->fresh()->failed_login_attempts)->toBe(1);
+    Notification::assertSentToTimes($user, FailedLoginWarning::class, 1);
 })->with(['app', 'admin']);
 
 test('requires setup only for marked users while globally enabled', function (string $panel, bool $enabled, bool $required, bool $redirects) {

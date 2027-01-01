@@ -14,6 +14,7 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
+use Illuminate\Support\Str;
 
 class ClubMemberProfileChanged extends Notification implements ShouldQueue
 {
@@ -53,8 +54,11 @@ class ClubMemberProfileChanged extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
+        $title = __('member-portal.notification_title');
+        $sonaName = Str::squish((string) ClubMember::query()->whereKey($this->memberId)->value('sona_name'));
+
         return (new MailMessage)
-            ->subject(__('member-portal.notification_title'))
+            ->subject($sonaName === '' ? $title : "{$title} ({$sonaName})")
             ->line($this->message())
             ->action(__('member-portal.open_member'), $this->url());
     }

@@ -1,8 +1,11 @@
 <script setup>
 import { useForm, usePage } from '@inertiajs/vue3'
 import { computed } from 'vue'
+import PasswordStrength from './PasswordStrength.vue'
 import PortalField from './PortalField.vue'
 import PortalShell from './PortalShell.vue'
+import SecuritySettings from './SecuritySettings.vue'
+import { profileFields, profileValues } from './profileFields'
 
 const props = defineProps({
     profile: { type: Object, required: true },
@@ -10,28 +13,15 @@ const props = defineProps({
     membershipStatus: { type: String, required: true },
     pendingEmail: { type: String, default: null },
     countries: { type: Object, required: true },
+    hasAuthenticator: Boolean,
+    passkeys: { type: Array, required: true },
+    securityLinks: { type: Object, required: true },
 })
 
 const page = usePage()
 const ui = computed(() => page.props.ui)
 const fields = computed(() => page.props.fields)
 const links = computed(() => page.props.links)
-const profileFields = {
-    sona_name: { required: true, autocomplete: 'nickname' },
-    first_name: { autocomplete: 'given-name' },
-    last_name: { autocomplete: 'family-name' },
-    street_address: { autocomplete: 'street-address' },
-    postal_code: { autocomplete: 'postal-code' },
-    city: { autocomplete: 'address-level2' },
-    country: { autocomplete: 'country' },
-    phone: { type: 'tel', autocomplete: 'tel' },
-    birth_date: { type: 'date', autocomplete: 'bday' },
-}
-
-function profileValues(profile) {
-    return Object.fromEntries(Object.keys(profileFields).map((field) => [field, profile[field] ?? '']))
-}
-
 function formatDate(value) {
     if (!value) return '—'
 
@@ -69,10 +59,15 @@ function savePassword() {
 </script>
 
 <template>
-    <PortalShell :title="ui.profile" wide>
+    <PortalShell :title="ui.profile" wide shows-required-fields>
         <template #header>
             <form @submit.prevent="logoutForm.post(links.logout)">
-                <button type="submit" class="portal-link text-sm" :disabled="logoutForm.processing">{{ ui.logout }}</button>
+                <button type="submit" class="portal-link inline-flex items-center gap-1.5 text-sm" :disabled="logoutForm.processing">
+                    <svg aria-hidden="true" class="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" />
+                    </svg>
+                    {{ ui.logout }}
+                </button>
             </form>
         </template>
 
@@ -119,14 +114,15 @@ function savePassword() {
 
                 <section class="portal-card" aria-labelledby="change-password">
                     <h2 id="change-password" class="text-xl font-semibold">{{ ui.change_password }}</h2>
-                    <p class="mt-2 text-sm text-slate-600 dark:text-slate-400">{{ ui.password_hint }}</p>
                     <form class="mt-5 space-y-4" @submit.prevent="savePassword">
                         <PortalField id="current-password" v-model="passwordForm.current_password" :label="ui.current_password" :error="passwordForm.errors.current_password" type="password" autocomplete="current-password" required />
                         <PortalField id="new-password" v-model="passwordForm.password" :label="ui.new_password" :error="passwordForm.errors.password" type="password" autocomplete="new-password" required />
+                        <PasswordStrength :password="passwordForm.password" />
                         <PortalField id="confirm-password" v-model="passwordForm.password_confirmation" :label="ui.confirm_password" :error="passwordForm.errors.password_confirmation" type="password" autocomplete="new-password" required />
                         <button class="portal-button" type="submit" :disabled="passwordForm.processing">{{ ui.save_password }}</button>
                     </form>
                 </section>
+                <SecuritySettings :has-authenticator="hasAuthenticator" :passkeys="passkeys" :links="securityLinks" />
             </div>
         </div>
     </PortalShell>

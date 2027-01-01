@@ -11,6 +11,7 @@ use App\Models\OrderArticle;
 use App\Models\OrderEvent;
 use App\Models\OrderRequest;
 use App\Services\ApplicationTime;
+use App\Settings\GeneralSettings;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\SpatieMediaLibraryFileUpload;
@@ -103,7 +104,7 @@ class OrderForm
                                                     ->hint(__('general.per_item'))
                                                     ->default(0)
                                                     ->live(debounce: 1000)
-                                                    ->suffixIcon('heroicon-m-currency-euro')
+                                                    ->suffix(fn (?Model $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                                     ->afterStateUpdated(function ($state, Set $set, Get $get) {
                                                         if ($get('auto_calculate')) {
                                                             $taxRate = $get('tax_rate');
@@ -121,7 +122,7 @@ class OrderForm
                                                     ->hint(__('general.per_item'))
                                                     ->default(0)
                                                     ->live(debounce: 1000)
-                                                    ->suffixIcon('heroicon-m-currency-euro')
+                                                    ->suffix(fn (?Model $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                                     ->afterStateUpdated(function ($state, Set $set, Get $get) {
                                                         if ($get('auto_calculate')) {
                                                             $taxRate = $get('tax_rate');
@@ -151,6 +152,7 @@ class OrderForm
                                                     ->maxLength(100),
                                                 TextInput::make('returning_deposit')
                                                     ->label(__('general.returning_deposit'))
+                                                    ->suffix(fn (?Model $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                                     ->numeric()
                                                     ->minValue(0)
                                                     ->step(0.01)
@@ -160,6 +162,7 @@ class OrderForm
                                                     ->required(),
                                                 TextInput::make('discount_net')
                                                     ->label(__('general.discount_net'))
+                                                    ->suffix(fn (?Model $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                                     ->numeric()
                                                     ->nullable()
                                                     ->minValue(0)
@@ -349,7 +352,7 @@ class OrderForm
                                             ->hint(__('general.gross'))
                                             ->default(0)
                                             ->required(true)
-                                            ->suffixIcon('heroicon-m-currency-euro'),
+                                            ->suffix(fn (?Model $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency),
                                         DateTimePicker::make('delivery_date')
                                             ->label(__('general.delivery_date'))
                                             ->seconds(false)

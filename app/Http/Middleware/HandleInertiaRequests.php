@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\ClubMemberAccount;
 use Closure;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -63,6 +64,10 @@ class HandleInertiaRequests extends Middleware
             return [
                 ...parent::share($request),
                 'ui' => __('member-portal.ui'),
+                'passwordPolicy' => [
+                    'minLength' => ClubMemberAccount::PASSWORD_MIN_LENGTH,
+                    'maxBytes' => ClubMemberAccount::PASSWORD_MAX_BYTES,
+                ],
                 'locale' => app()->getLocale(),
                 'locales' => config('app.available_locales'),
                 'fields' => __('members'),
@@ -72,7 +77,12 @@ class HandleInertiaRequests extends Middleware
                     'locale' => route('member-portal.locale.update', absolute: false),
                     'login' => route('member-portal.login', absolute: false),
                     'authenticate' => route('member-portal.authenticate', absolute: false),
+                    'challenge' => route('member-portal.challenge.verify', absolute: false),
+                    'passkeyOptions' => route('member-portal.passkey.options', absolute: false),
+                    'passkeyLogin' => route('member-portal.passkey.login', absolute: false),
                     'forgot' => route('member-portal.request-reset', absolute: false),
+                    'registration' => route('member-portal.registration.redeem', absolute: false),
+                    'registrationCheck' => route('member-portal.registration.check', absolute: false),
                     'activation' => route('member-portal.activation.redeem', absolute: false),
                     'reset' => route('member-portal.reset.redeem', absolute: false),
                     'email-change' => route('member-portal.email-change.redeem', absolute: false),

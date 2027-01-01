@@ -2,9 +2,11 @@
 
 namespace App\Filament\App\Resources\OrderArticles\Schemas;
 
+use App\Models\OrderArticle;
 use App\Models\OrderCategory;
 use App\Services\ApplicationTime;
 use App\Services\AsinDataService;
+use App\Settings\GeneralSettings;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
@@ -52,7 +54,7 @@ class OrderArticleForm
                                     ->schema([
                                         TextInput::make('price_net')
                                             ->required()
-                                            ->suffixIcon('heroicon-o-currency-euro')
+                                            ->suffix(fn (?OrderArticle $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                             ->label(__('general.price_net'))
                                             ->numeric()
                                             ->minValue(0)
@@ -69,7 +71,7 @@ class OrderArticleForm
                                             }),
                                         TextInput::make('price_gross')
                                             ->required()
-                                            ->suffixIcon('heroicon-o-currency-euro')
+                                            ->suffix(fn (?OrderArticle $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                             ->label(__('general.price_gross'))
                                             ->numeric()
                                             ->minValue(0)
@@ -103,7 +105,7 @@ class OrderArticleForm
                                             }),
                                         TextInput::make('returning_deposit')
                                             ->required()
-                                            ->suffixIcon('heroicon-o-currency-euro')
+                                            ->suffix(fn (?OrderArticle $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                                             ->label(__('general.returning_deposit'))
                                             ->numeric()
                                             ->minValue(0)

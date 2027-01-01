@@ -10,7 +10,6 @@ use App\Models\Order;
 use App\Models\PersonalAccessToken;
 use App\Observers\BillObserver;
 use App\Observers\OrderObserver;
-use App\Providers\Socialite\SocialiteIdentityProvider;
 use App\Services\ApplicationTime;
 use App\Services\AsinDataService;
 use App\Services\RecordActionContextMenu;
@@ -22,6 +21,7 @@ use Filament\Support\Facades\FilamentTimezone;
 use Filament\Tables\Columns\SelectColumn;
 use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Table;
+use Illuminate\Auth\Events\Logout;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -29,7 +29,6 @@ use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Octane\Events\RequestTerminated;
 use Laravel\Sanctum\Sanctum;
-use Laravel\Socialite\Contracts\Factory;
 use Livewire\Livewire;
 use Spatie\CpuLoadHealthCheck\CpuLoadCheck;
 use Spatie\Health\Checks\Checks\CacheCheck;
@@ -39,8 +38,8 @@ use Spatie\Health\Checks\Checks\DebugModeCheck;
 use Spatie\Health\Checks\Checks\EnvironmentCheck;
 use Spatie\Health\Checks\Checks\HorizonCheck;
 use Spatie\Health\Checks\Checks\QueueCheck;
-use Spatie\Health\Checks\Checks\RedisCheck;
 // use Spatie\SecurityAdvisoriesHealthCheck\SecurityAdvisoriesCheck;
+use Spatie\Health\Checks\Checks\RedisCheck;
 use Spatie\Health\Checks\Checks\ScheduleCheck;
 use Spatie\Health\Checks\Checks\UsedDiskSpaceCheck;
 use Spatie\Health\Facades\Health;
@@ -113,11 +112,12 @@ class AppServiceProvider extends ServiceProvider
             // QueueCheck::new(),
         ]);
 
-        $socialite = $this->app->make(Factory::class);
-        $socialite->extend('identity', function () use ($socialite) {
-            $config = config('services.identity');
+        Event::listen(Logout::class, function (): void {
+            $request = request();
 
-            return $socialite->buildProvider(SocialiteIdentityProvider::class, $config);
+            if ($request->routeIs('filament.*.auth.logout') && $request->hasSession()) {
+                $request->attributes->set('sso.logout_provider', $request->session()->get('sso.session_provider'));
+            }
         });
 
         RateLimiter::for('SyncAsinDataToOrderArticle', function (object $job) {

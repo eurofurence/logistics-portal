@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use SensitiveParameter;
@@ -32,14 +33,24 @@ class ClubMemberPortal
         return DB::transaction(function () use ($candidate, $guard, $loginId, $password): ?ClubMemberAccount {
             $member = $candidate === null ? null : ClubMember::query()->lockForUpdate()->find($candidate->club_member_id);
 
-            if ($candidate === null || ! $guard->attemptWhen(['login_id' => $candidate->login_id, 'password' => $password],
-                fn (ClubMemberAccount $account): bool => $member?->canUsePortal()
-                    && Str::lower(trim($member->sona_name)) === Str::lower(trim($loginId))
-                    && $member->id === $account->club_member_id)) {
+            if ($candidate === null) {
                 return null;
             }
 
-            return $guard->user();
+            $verifiedAccount = null;
+            $guard->attemptWhen(['login_id' => $candidate->login_id, 'password' => $password],
+                function (ClubMemberAccount $account) use ($member, $loginId, &$verifiedAccount): bool {
+                    if (! $member?->canUsePortal() || $member->id !== $account->club_member_id
+                        || Str::lower(trim($member->sona_name)) !== Str::lower(trim($loginId))) {
+                        return false;
+                    }
+
+                    $verifiedAccount = $account;
+
+                    return $account->getAppAuthenticationSecret() === null;
+                });
+
+            return $verifiedAccount;
         });
     }
 
@@ -100,20 +111,27 @@ class ClubMemberPortal
         });
     }
 
-    public function requestReset(string $loginId): void
+    public function requiresResetEmail(string $loginId): bool
     {
-        $candidate = $this->findAccountBySonaName($loginId);
+        return $this->membersBySonaName($loginId)->take(2)->count() === 2;
+    }
+
+    public function requestReset(string $loginId, ?string $email = null): void
+    {
+        $email = $email === null ? null : Str::lower(trim($email));
+        $candidate = $this->findAccountBySonaName($loginId, $email);
 
         if ($candidate === null) {
             return;
         }
 
-        $issued = DB::transaction(function () use ($candidate, $loginId): ?array {
+        $issued = DB::transaction(function () use ($candidate, $loginId, $email): ?array {
             $member = ClubMember::query()->lockForUpdate()->find($candidate->club_member_id);
             $account = ClubMemberAccount::query()->lockForUpdate()->find($candidate->id);
 
             if (! $member?->canUsePortal() || $account?->password === null || blank($member->email)
-                || Str::lower(trim($member->sona_name)) !== Str::lower(trim($loginId))) {
+                || Str::lower(trim($member->sona_name)) !== Str::lower(trim($loginId))
+                || ($email !== null && Str::lower(trim($member->email)) !== $email)) {
                 return null;
             }
 
@@ -125,15 +143,22 @@ class ClubMemberPortal
         }
     }
 
-    private function findAccountBySonaName(string $sonaName): ?ClubMemberAccount
+    private function findAccountBySonaName(string $sonaName, ?string $email = null): ?ClubMemberAccount
     {
-        $normalizedName = Str::lower(trim($sonaName));
-        $members = ClubMember::query()->has('portalAccount')->lazyById()
-            ->filter(fn (ClubMember $member): bool => $member->canUsePortal()
-                && Str::lower(trim($member->sona_name)) === $normalizedName)
-            ->take(2)->collect();
+        $members = $this->membersBySonaName($sonaName, $email)->take(2)->collect();
 
         return $members->count() === 1 ? $members->first()->portalAccount : null;
+    }
+
+    /** @return LazyCollection<int, ClubMember> */
+    private function membersBySonaName(string $sonaName, ?string $email = null): LazyCollection
+    {
+        $normalizedName = Str::lower(trim($sonaName));
+
+        return ClubMember::query()->has('portalAccount')->lazyById()
+            ->filter(fn (ClubMember $member): bool => $member->canUsePortal()
+                && Str::lower(trim($member->sona_name)) === $normalizedName
+                && ($email === null || Str::lower(trim((string) $member->email)) === $email));
     }
 
     public function setPassword(string $purpose, #[SensitiveParameter] string $secret, #[SensitiveParameter] string $password): ClubMemberAccount

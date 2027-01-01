@@ -5,8 +5,12 @@ namespace App\Filament\App\Resources\Orders\Tables;
 use App\Exports\CsvExport;
 use App\Exports\MetroExport;
 use App\Exports\OrderStandardExport;
+use App\Filament\App\Resources\Orders\Actions\ApproveOrder;
+use App\Filament\App\Resources\Orders\Actions\OrderCalculationActions;
+use App\Filament\App\Resources\Orders\OrderResource;
 use App\Models\Department;
 use App\Models\Order;
+use App\Models\OrderCalculationEntry;
 use App\Models\OrderEvent;
 use App\Models\User;
 use App\Services\ApplicationTime;
@@ -60,6 +64,39 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class OrdersTable
 {
+    public static function calculationEntriesQuery(User $user, array $filters): Builder
+    {
+        $query = OrderCalculationEntry::query()
+            ->whereIn('department_id', OrderCalculationEntry::visibleDepartments($user)->select('id'))
+            ->whereHas('event');
+
+        if (! $user->can('viewAny', Order::class)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        self::applyOrderEventFilter($query, $filters['order_event_id'] ?? []);
+
+        return self::applyDepartmentFilter($query, $filters['department_id'] ?? []);
+    }
+
+    public static function applyOrderEventFilter(Builder $query, array $data, string $column = 'order_event_id'): Builder
+    {
+        if (empty($data['value'])) {
+            return $query;
+        }
+
+        return $query->where($column, ($data['invert'] ?? false) ? '!=' : '=', $data['value']);
+    }
+
+    public static function applyDepartmentFilter(Builder $query, array $data, string $column = 'department_id'): Builder
+    {
+        if (empty($data['values'])) {
+            return $query;
+        }
+
+        return $query->whereIn($column, $data['values'], not: (bool) ($data['invert'] ?? false));
+    }
+
     protected static array $export_column_options = [];
 
     protected static ?bool $isSuperAdmin = null;
@@ -121,8 +158,23 @@ class OrdersTable
 
         return $table
             ->recordActionContextMenu()
+            ->recordUrl(function (Model $record): ?string {
+                if (! $record instanceof Order) {
+                    return null;
+                }
+
+                if (OrderResource::canView($record)) {
+                    return OrderResource::getUrl('view', ['record' => $record]);
+                }
+
+                return OrderResource::canEdit($record) ? OrderResource::getUrl('edit', ['record' => $record]) : null;
+            })
+            ->recordAction(fn (Model $record): ?string => $record instanceof OrderCalculationEntry && Gate::allows('update', $record)
+                ? OrderCalculationActions::EDIT_ACTION
+                : null)
             ->columns([
                 TextColumn::make('id')
+                    ->state(fn (Model $record): ?int => $record instanceof Order ? $record->id : null)
                     ->searchable(isIndividual: true)
                     ->toggleable(true, true)
                     ->sortable()
@@ -135,8 +187,14 @@ class OrdersTable
                     ->sortable()
                     ->searchable()
                     ->label(__('general.name'))
-                    ->formatStateUsing(fn (string $state) => Str::limit($state, 40, '...'))
-                    ->description(function ($record): string {
+                    ->state(fn (Model $record): string => $record instanceof OrderCalculationEntry ? $record->description : $record->name)
+                    ->formatStateUsing(fn (string $state, Model $record): string => $record instanceof Order ? Str::limit($state, 40, '...') : $state)
+                    ->wrap(fn (Model $record): bool => $record instanceof OrderCalculationEntry)
+                    ->description(function (Model $record): ?string {
+                        if (! $record instanceof Order) {
+                            return null;
+                        }
+
                         $flags = array_filter([
                             $record->instant_delivery ? __('general.instant_delivery') : null,
                             $record->dangerous_good ? __('general.dangerous_good') : null,
@@ -162,11 +220,13 @@ class OrdersTable
                     ->limit(500),
                 TextColumn::make('status')
                     ->badge()
+                    ->state(fn (Model $record): string => $record instanceof OrderCalculationEntry ? 'calculation_entry' : $record->status)
                     ->label(__('general.status'))
                     ->sortable()
                     ->toggleable()
                     ->color(fn (string $state): string => match ($state) {
                         'on_hold' => 'gray',
+                        'calculation_entry' => 'gray',
                         'checking' => 'checking',
                         'processing' => 'warning',
                         'open' => 'success',
@@ -183,6 +243,7 @@ class OrdersTable
                     })
                     ->icon(fn (string $state): string => match ($state) {
                         'on_hold' => 'heroicon-o-clock',
+                        'calculation_entry' => 'heroicon-o-calculator',
                         'checking' => 'heroicon-o-arrow-path',
                         'processing' => 'heroicon-o-arrow-path',
                         'open' => 'heroicon-o-check-circle',
@@ -199,6 +260,10 @@ class OrdersTable
                     })
                     ->extraAttributes(['class' => 'cursor-pointer'])
                     ->formatStateUsing(function ($state) {
+                        if ($state === 'calculation_entry') {
+                            return __('order-calculation-entries.entry');
+                        }
+
                         if ($state === 'partially_delivered') {
                             return mb_strtoupper(__('general.partially_delivered'));
                         }
@@ -206,14 +271,19 @@ class OrdersTable
                         return strtoupper(str_replace('_', ' ', $state));
                     }),
                 TextColumn::make('delivered_quantity')->label(__('general.delivered_quantity'))->toggleable()
-                    ->state(fn (Order $record): string => $record->supplierDeliveryProgress()),
+                    ->state(fn (Model $record): ?string => $record instanceof Order ? $record->supplierDeliveryProgress() : null),
                 TextInputColumn::make('amount')
                     ->label(__('general.quantity'))
+                    ->state(fn (Model $record): int|string|null => $record instanceof OrderCalculationEntry ? $record->quantity : $record->amount)
                     ->toggleable()
                     ->sortable()
                     ->type('number')
                     ->rules(['numeric', 'min:1', 'max:1000000'])
                     ->disabled(function ($record) {
+                        if (! $record instanceof Order) {
+                            return true;
+                        }
+
                         if (static::$isSuperAdmin) {
                             return false;
                         }
@@ -246,9 +316,22 @@ class OrdersTable
 
                         return true;
                     }),
+                TextColumn::make('unit_price_net')
+                    ->label(__('general.unit_price').' ('.__('general.net').')')
+                    ->state(fn (Model $record): ?float => $record instanceof OrderCalculationEntry ? (float) $record->amount_net : $record->price_net)
+                    ->formatStateUsing(fn (float $state, Model $record): string => self::formatPrice(
+                        $state,
+                        $record->currency,
+                    ))
+                    ->toggleable(),
                 TextColumn::make('price_net')
                     ->label(__('general.total').' ('.__('general.net').')')
-                    ->formatStateUsing(function ($record) {
+                    ->state(fn (Model $record): ?float => $record instanceof OrderCalculationEntry ? $record->totalNet() : $record->price_net)
+                    ->formatStateUsing(function (Model $record, float $state): string {
+                        if ($record instanceof OrderCalculationEntry) {
+                            return self::formatPrice($state, $record->currency);
+                        }
+
                         $calculatedPrice = 0;
                         if ($record->price_net) {
                             $calculatedPrice += (float) $record->price_net * (float) $record->amount;
@@ -258,15 +341,7 @@ class OrdersTable
                             $calculatedPrice -= (float) $record->discount_net;
                         }
 
-                        $priceFormatted = number_format($calculatedPrice, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
+                        return self::formatPrice($calculatedPrice, $record->currency);
                     })
                     ->toggleable()
                     ->sortable(),
@@ -282,31 +357,13 @@ class OrdersTable
                             $calculatedPrice -= (float) $record->discount_net * (1 + ((float) $record->tax_rate / 100));
                         }
 
-                        $priceFormatted = number_format($calculatedPrice, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
+                        return self::formatPrice($calculatedPrice, $record->currency);
                     })
                     ->toggleable(true, true)
                     ->sortable(),
                 TextColumn::make('returning_deposit')
                     ->label(__('general.single').' ('.__('general.returning_deposit').')')
-                    ->formatStateUsing(function ($record) {
-                        $priceFormatted = number_format($record->returning_deposit, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
-                    })
+                    ->formatStateUsing(fn (Order $record): string => self::formatPrice($record->returning_deposit, $record->currency))
                     ->toggleable(true, true)
                     ->sortable(),
                 TextColumn::make('returning_deposit')
@@ -317,15 +374,7 @@ class OrdersTable
                             $calculatedPrice += (float) $record->returning_deposit * (float) $record->amount;
                         }
 
-                        $priceFormatted = number_format($calculatedPrice, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
+                        return self::formatPrice($calculatedPrice, $record->currency);
                     })
                     ->toggleable(true, true)
                     ->sortable(),
@@ -403,17 +452,7 @@ class OrdersTable
                         Toggle::make('invert')
                             ->label(__('general.invert')),
                     ])
-                    ->query(function (Builder $query, array $data): Builder {
-                        if (empty($data['value'])) {
-                            return $query;
-                        }
-
-                        if ($data['invert'] ?? false) {
-                            return $query->where('order_event_id', '!=', $data['value']);
-                        }
-
-                        return $query->where('order_event_id', $data['value']);
-                    })
+                    ->query(fn (Builder $query, array $data): Builder => self::applyOrderEventFilter($query, $data))
                     ->indicateUsing(function (array $data): array {
                         if (empty($data['value'])) {
                             return [];
@@ -448,17 +487,7 @@ class OrdersTable
                         Toggle::make('invert')
                             ->label(__('general.invert')),
                     ])
-                    ->query(function (Builder $query, array $data): Builder {
-                        if (empty($data['values'])) {
-                            return $query;
-                        }
-
-                        if ($data['invert'] ?? false) {
-                            return $query->whereNotIn('department_id', $data['values']);
-                        }
-
-                        return $query->whereIn('department_id', $data['values']);
-                    })
+                    ->query(fn (Builder $query, array $data): Builder => self::applyDepartmentFilter($query, $data))
                     ->indicateUsing(function (array $data): array {
                         if (empty($data['values'])) {
                             return [];
@@ -738,26 +767,9 @@ class OrdersTable
             ], layout: FiltersLayout::Modal)
             ->filtersFormColumns(3)
             ->recordActions([
-                Action::make('approve')
-                    ->label(__('general.approve'))
-                    ->action(function (Model $record): void {
-                        if ($record->approve() == true) {
-                            Notification::make()
-                                ->body(__('general.approved'))
-                                ->success()
-                                ->icon('heroicon-o-check')
-                                ->iconColor('success')
-                                ->send();
-                        }
-                    })
-                    ->icon('heroicon-o-check')
-                    ->size(Size::ExtraLarge)
-                    ->requiresConfirmation()
-                    ->color(Color::Green)
-                    ->modalHeading(__('general.approve_order'))
-                    ->modalIcon('heroicon-o-check')
-                    ->modalDescription(__('general.approve_order_description'))
-                    ->visible(fn (Model $record): bool => $record->canBeApproved()),
+                ApproveOrder::make()
+                    ->hidden(fn (Model $record): bool => ! $record instanceof Order)
+                    ->size(Size::ExtraLarge),
                 Action::make('decline')
                     ->label('')
                     ->action(function (Model $record): void {
@@ -778,17 +790,11 @@ class OrdersTable
                     ->requiresConfirmation()
                     ->modalHeading(__('general.decline_order'))
                     ->modalIcon('heroicon-o-exclamation-triangle')
-                    ->visible(fn (Model $record): bool => $record->canBeDeclined()),
+                    ->visible(fn (Model $record): bool => $record instanceof Order && $record->canBeDeclined()),
                 ActionGroup::make([
                     ActionGroup::make([
                         EditAction::make()
-                            ->visible(function (Model $record): bool {
-                                if (! empty($record->deleted_at)) {
-                                    return false;
-                                }
-
-                                return true;
-                            }),
+                            ->visible(fn (Model $record): bool => $record instanceof Order && empty($record->deleted_at)),
                         DeleteAction::make()
                             ->modalHeading(function ($record): string {
                                 return __('general.delete').': '.$record->name;
@@ -803,13 +809,7 @@ class OrdersTable
                             }),
                         ForceDeleteAction::make(),
                         ViewAction::make()
-                            ->visible(function (Model $record): bool {
-                                if (! empty($record->deleted_at)) {
-                                    return false;
-                                }
-
-                                return true;
-                            }),
+                            ->visible(fn (Model $record): bool => $record instanceof Order && empty($record->deleted_at)),
                     ])->dropdown(false),
                     ActionGroup::make([
                         Action::make('set_status')
@@ -883,7 +883,11 @@ class OrdersTable
                             ->icon('heroicon-o-arrow-top-right-on-square')
                             ->label(__('general.order_request')),
                     ])->dropdown(false),
-                ]),
+                ])->hidden(fn (Model $record): bool => ! $record instanceof Order),
+                ActionGroup::make([
+                    OrderCalculationActions::edit(),
+                    OrderCalculationActions::delete(),
+                ])->hidden(fn (Model $record): bool => ! $record instanceof OrderCalculationEntry),
             ])
             ->toolbarActions([
                 BulkAction::make('export_selected')
@@ -1382,7 +1386,7 @@ class OrdersTable
                     ->modalCancelAction(fn ($action) => $action->label(__('general.close'))),
             ])
             ->checkIfRecordIsSelectableUsing(
-                fn (Model $record): bool => $record->status != 'locked',
+                fn (Model $record): bool => $record instanceof Order && $record->status != 'locked',
             )
             ->groups([
                 Group::make('name')
@@ -1410,5 +1414,17 @@ class OrdersTable
             ->deferLoading()
             ->searchDebounce('750ms')
             ->persistSortInSession();
+    }
+
+    private static function formatPrice(float $price, ?string $currency): string
+    {
+        $currency = $currency ?: 'EUR';
+        $symbol = match ($currency) {
+            'EUR' => '€',
+            'USD' => '$',
+            default => $currency,
+        };
+
+        return number_format($price, 2, ',', '.').' '.$symbol;
     }
 }

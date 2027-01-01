@@ -59,6 +59,23 @@ test('includes selected calculated order totals in CSV', function () {
     ]));
 });
 
+test('order exports include the stored currency beside raw monetary columns', function (): void {
+    app()->setLocale('en');
+    $this->actingAs(User::factory()->create());
+    $department = Department::factory()->create(['name' => 'Logistics']);
+    $source = new OrderStandardExport([
+        'columns' => ['price_net'],
+        'records' => collect([
+            ['id' => 1, 'name' => 'Historic order', 'price_net' => 10, 'currency' => 'EUR', 'department_id' => $department->id],
+            ['id' => 2, 'name' => 'New order', 'price_net' => 10, 'currency' => 'CHF', 'department_id' => $department->id],
+        ]),
+    ]);
+
+    $csv = Excel::raw(new CsvExport($source), ExcelFormat::CSV);
+
+    expect($csv)->toContain(';"Currency"', '"Historic order";"10";"EUR"', '"New order";"10";"CHF"');
+});
+
 test('exports Metro headings with the same CSV encoding and delimiter', function () {
     app()->setLocale('en');
     $source = new MetroExport(new Collection);

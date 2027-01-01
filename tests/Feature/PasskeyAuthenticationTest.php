@@ -4,11 +4,15 @@ use App\Filament\Admin\Pages\ManageLogin;
 use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\ManagePasskeys;
+use App\Models\LoginMethod;
 use App\Models\Permission;
 use App\Models\User;
+use App\Notifications\FailedLoginWarning;
+use App\Notifications\NewLoginWarning;
 use App\Settings\LoginSettings;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
 use Spatie\LaravelPasskeys\Actions\FindPasskeyToAuthenticateAction;
 use Spatie\LaravelPasskeys\Models\Passkey;
@@ -58,6 +62,7 @@ test('rejects invalid assertions and consumes their challenge', function () {
 });
 
 test('logs in with a verified passkey when two factor authentication is disabled', function (string $panel) {
+    Notification::fake();
     $settings = app(LoginSettings::class);
     $settings->passkeys_enabled = true;
     $settings->whitelist_active = false;
@@ -72,7 +77,9 @@ test('logs in with a verified passkey when two factor authentication is disabled
         ->assertRedirect(Filament::getPanel($panel)->getUrl());
 
     $this->assertAuthenticatedAs($user);
-    expect($user->fresh()->last_login)->not->toBeNull();
+    Notification::assertSentToTimes($user, NewLoginWarning::class, 1);
+    expect($user->fresh()->last_login)->not->toBeNull()
+        ->and($user->fresh()->last_login_method)->toBe(LoginMethod::Passkey);
 })->with(['app', 'admin']);
 
 test('rejects verified passkeys for locked users or users without panel or whitelist access', function (string $panel, bool $locked, bool $panelAccess, bool $whitelist) {
@@ -100,6 +107,7 @@ test('rejects verified passkeys for locked users or users without panel or white
 ]);
 
 test('keeps verified passkey users unauthenticated until they pass two factor authentication', function (string $panel) {
+    Notification::fake();
     $settings = app(LoginSettings::class);
     $settings->passkeys_enabled = true;
     $settings->two_factor_enabled = true;
@@ -121,6 +129,8 @@ test('keeps verified passkey users unauthenticated until they pass two factor au
         ->set('data.multiFactor.app.code', 'invalid')
         ->call('authenticate')->assertHasErrors(['data.multiFactor.app.code']);
     $this->assertGuest();
+    expect($user->fresh()->failed_login_attempts)->toBe(1);
+    Notification::assertSentToTimes($user, FailedLoginWarning::class, 1);
 
     $component->set('data.multiFactor.app.code', null)
         ->set('data.multiFactor.app.useRecoveryCode', true)
@@ -128,6 +138,8 @@ test('keeps verified passkey users unauthenticated until they pass two factor au
         ->call('authenticate')->assertHasNoFormErrors()->assertRedirect();
 
     $this->assertAuthenticatedAs($user);
+    expect($user->fresh()->failed_login_attempts)->toBe(0)
+        ->and($user->fresh()->last_login_method)->toBe(LoginMethod::Passkey);
     expect(session('passkeys.pending'))->toBeNull();
     expect($user->fresh()->getAppAuthenticationRecoveryCodes())->toBe([]);
 })->with(['app', 'admin']);

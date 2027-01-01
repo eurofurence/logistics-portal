@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'overview' => 'Übersicht',
+    'account' => 'Konto',
+    'status' => 'Kontostatus',
+    'active' => 'Aktiv',
+    'disabled' => 'Deaktiviert',
+    'not_set' => 'Nicht hinterlegt',
+    'not_recorded' => 'Noch nicht erfasst',
+    'record_details' => 'Datensatz',
+    'permissions' => 'Berechtigungen',
+    'assignments' => 'Rollen und Abteilungen',
+    'synchronization' => 'Synchronisierung',
+    'sign_in' => 'Login',
+    'sign_in_methods' => 'Anmeldemethoden',
+    'sign_in_details' => 'Anmeldedaten',
+    'last_login_method' => 'Zuletzt genutzte Anmeldemethode',
+    'password_configured' => 'Passwort hinterlegt',
+    'passkey' => 'Passkey',
+    'passkeys' => 'Registrierte Passkeys',
+    'sso' => 'SSO',
+    'provider' => 'Anbieter',
+    'no_connections' => 'Keine SSO-Anbieter verbunden.',
+    'disconnect_provider' => ':provider trennen',
+];

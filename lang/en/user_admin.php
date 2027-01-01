@@ -1,0 +1,26 @@
+<?php
+
+return [
+    'overview' => 'Overview',
+    'account' => 'Account',
+    'status' => 'Account status',
+    'active' => 'Active',
+    'disabled' => 'Disabled',
+    'not_set' => 'Not set',
+    'not_recorded' => 'Not recorded yet',
+    'record_details' => 'Record details',
+    'permissions' => 'Permissions',
+    'assignments' => 'Roles and departments',
+    'synchronization' => 'Synchronization',
+    'sign_in' => 'Sign-in',
+    'sign_in_methods' => 'Sign-in methods',
+    'sign_in_details' => 'Sign-in details',
+    'last_login_method' => 'Last sign-in method',
+    'password_configured' => 'Password set',
+    'passkey' => 'Passkey',
+    'passkeys' => 'Registered passkeys',
+    'sso' => 'SSO',
+    'provider' => 'Provider',
+    'no_connections' => 'No SSO providers connected.',
+    'disconnect_provider' => 'Disconnect :provider',
+];

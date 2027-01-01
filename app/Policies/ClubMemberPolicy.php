@@ -22,6 +22,11 @@ class ClubMemberPolicy
         return $this->viewAny($user) && $user->checkPermissionTo('create-ClubMember');
     }
 
+    public function inviteNewMember(User $user): bool
+    {
+        return $this->create($user) && $user->checkPermissionTo('send-portal-invitation-ClubMember');
+    }
+
     public function update(User $user, ClubMember $member): bool
     {
         return ! $member->trashed() && $this->view($user, $member) && $user->checkPermissionTo('update-ClubMember');

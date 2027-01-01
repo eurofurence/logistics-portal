@@ -12,6 +12,8 @@ use Filament\Forms\Components\Toggle;
 use Filament\Pages\SettingsPage;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Components\Attributes\Unexposed;
+use Illuminate\Support\Arr;
 
 class ManageGeneral extends SettingsPage
 {
@@ -36,6 +38,11 @@ class ManageGeneral extends SettingsPage
 
     public static function canAccess(): bool
     {
+        return static::canManageGeneral() || ManageFeatures::canAccess();
+    }
+
+    private static function canManageGeneral(): bool
+    {
         $user = auth()->user();
         $panel = Filament::getCurrentPanel();
 
@@ -48,6 +55,38 @@ class ManageGeneral extends SettingsPage
     public function canEdit(): bool
     {
         return static::canAccess();
+    }
+
+    #[Unexposed]
+    public function mount(): void
+    {
+        abort_unless(static::canAccess(), 403);
+
+        parent::mount();
+    }
+
+    /** @param array<string, mixed> $data @return array<string, mixed> */
+    protected function mutateFormDataBeforeFill(array $data): array
+    {
+        return $this->authorizedSettings($data);
+    }
+
+    /** @param array<string, mixed> $data @return array<string, mixed> */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        return $this->authorizedSettings($data);
+    }
+
+    /** @param array<string, mixed> $data @return array<string, mixed> */
+    private function authorizedSettings(array $data): array
+    {
+        $canManageCurrency = ManageFeatures::canAccess();
+
+        if (! static::canManageGeneral()) {
+            return $canManageCurrency ? Arr::only($data, ['system_currency']) : [];
+        }
+
+        return $canManageCurrency ? $data : Arr::except($data, ['system_currency']);
     }
 
     public function form(Schema $schema): Schema
@@ -82,8 +121,17 @@ class ManageGeneral extends SettingsPage
                     ->helperText(__('settings.default_locale_help'))
                     ->options(config('app.available_locales'))
                     ->required(),
-            ]),
+            ])->visible(static::canManageGeneral(...)),
+            Section::make([
+                Select::make('system_currency')
+                    ->label(__('settings.system_currency'))
+                    ->helperText(__('settings.system_currency_help'))
+                    ->options(GeneralSettings::currencyOptions())
+                    ->searchable()
+                    ->required(),
+            ])->visible(ManageFeatures::canAccess(...)),
             Section::make(__('settings.seo'))
+                ->visible(static::canManageGeneral(...))
                 ->schema([
                     TextInput::make('seo_keywords')
                         ->label(__('settings.seo_keywords'))
@@ -94,6 +142,7 @@ class ManageGeneral extends SettingsPage
                         ->helperText(__('settings.search_engine_indexing_help')),
                 ]),
             Section::make(__('homepage.settings_title'))
+                ->visible(static::canManageGeneral(...))
                 ->description(__('homepage.settings_help'))
                 ->schema([
                     TextInput::make('homepage_title')->label(__('homepage.title_label'))->maxLength(120),

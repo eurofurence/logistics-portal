@@ -2,13 +2,19 @@
 
 namespace App\Filament\Pages\Auth;
 
-use App\Models\User; // Zurück zum originalen Schema aus deinem Projekt
+use App\Models\LoginMethod;
+use App\Models\SsoProvider;
+use App\Models\User;
 use App\Models\Whitelist;
+use App\Services\SsoAccounts;
+use App\Services\SsoException;
 use App\Settings\LoginSettings;
 use Filament\Actions\Action;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
+use Filament\Exceptions\NoDefaultPanelSetException;
 use Filament\Facades\Filament;
 use Filament\Schemas\Schema;
+use Illuminate\Validation\ValidationException;
 use Spatie\LaravelPasskeys\Events\PasskeyUsedToAuthenticateEvent;
 use Spatie\LaravelPasskeys\Http\Requests\AuthenticateUsingPasskeysRequest;
 use Spatie\LaravelPasskeys\Models\Passkey;
@@ -19,10 +25,18 @@ class Login extends \Filament\Auth\Pages\Login
     {
         parent::mount();
 
-        if (session()->has('passkeys.pending')) {
-            $passkey = $this->getPendingPasskey();
-            $user = $passkey->authenticatable;
-            $this->userUndertakingMultiFactorAuthentication = encrypt($user->getAuthIdentifier());
+        $user = match (true) {
+            session()->has('sso.pending') => $this->getPendingSsoUser(),
+            session()->has('passkeys.pending') => $this->getPendingPasskey()->authenticatable,
+            default => null,
+        };
+
+        if ($user) {
+            $this->userUndertakingMultiFactorAuthentication = encrypt([
+                'identifier' => $user->getAuthIdentifier(),
+                'userKey' => Filament::getUserScopedAuthIdentifier($user),
+                'passwordKey' => $this->getUserUndertakingMultiFactorAuthenticationPasswordKey($user),
+            ]);
             $this->getMultiFactorChallenge()->beforeChallenge($user);
             $this->multiFactorChallengeForm->fill();
         }
@@ -30,23 +44,24 @@ class Login extends \Filament\Auth\Pages\Login
 
     public function authenticate(): ?LoginResponse
     {
+        if (session()->has('sso.pending')) {
+            return $this->authenticateWithSso();
+        }
+
         if (! session()->has('passkeys.pending')) {
-            return parent::authenticate();
+            return $this->authenticateWithPassword();
         }
 
         $passkey = $this->getPendingPasskey();
         $user = $passkey->authenticatable;
 
-        if ($this->getMultiFactorChallenge()->hasEnabledProviders($user)) {
-            if ($this->isMultiFactorChallengeRateLimited($user)) {
-                return null;
-            }
-
-            $this->multiFactorChallengeForm->validate();
+        if (! $this->validateExternalSecondFactor($user)) {
+            return null;
         }
 
         $passkey = $this->getPendingPasskey();
         $pending = session()->pull('passkeys.pending');
+        LoginMethod::Passkey->forCurrentRequest();
         Filament::auth()->login($passkey->authenticatable, $pending['remember']);
         session()->regenerate();
         event(new PasskeyUsedToAuthenticateEvent($passkey, AuthenticateUsingPasskeysRequest::createFrom(request())));
@@ -54,6 +69,98 @@ class Login extends \Filament\Auth\Pages\Login
         return app(LoginResponse::class);
     }
 
+    private function authenticateWithSso(): ?LoginResponse
+    {
+        $user = $this->getPendingSsoUser();
+
+        if ($this->getUserUndertakingMultiFactorAuthentication()?->getAuthIdentifier() !== $user->getAuthIdentifier()) {
+            session()->forget('sso.pending');
+            $this->throwFailureValidationException();
+        }
+
+        if (! $this->validateExternalSecondFactor($user)) {
+            return null;
+        }
+
+        $user = $this->getPendingSsoUser();
+        $provider = SsoProvider::query()->findOrFail(session()->pull('sso.pending')['provider']);
+        session()->forget('sso.flows');
+        session()->put('sso.session_provider', $provider->legacy_key);
+        LoginMethod::Sso->forCurrentRequest($provider->id);
+        Filament::auth()->login($user);
+        session()->regenerate();
+
+        return app(LoginResponse::class);
+    }
+
+    private function validateExternalSecondFactor(User $user): bool
+    {
+        if (! $this->getMultiFactorChallenge()->hasEnabledProviders($user)) {
+            return true;
+        }
+
+        if ($this->isMultiFactorChallengeRateLimited($user)) {
+            return false;
+        }
+
+        try {
+            $this->multiFactorChallengeForm->validate();
+        } catch (ValidationException $exception) {
+            $this->fireFailedEvent(Filament::auth(), $user, []);
+
+            throw $exception;
+        }
+
+        return true;
+    }
+
+    private function getPendingSsoUser(): User
+    {
+        $pending = session('sso.pending');
+        $panel = Filament::getCurrentOrDefaultPanel();
+        $user = User::query()->find($pending['user_id'] ?? null);
+        $provider = SsoProvider::query()->find($pending['provider'] ?? null);
+
+        try {
+            if (! $user || ! $provider?->enabled || ($pending['revision'] ?? null) !== $provider->revision
+                || ($pending['panel'] ?? null) !== $panel->getId() || ($pending['expires_at'] ?? 0) < now()->timestamp
+                || ! $user->canAccessPanel($panel) || ! $provider->identities()->where('user_id', $user->id)->exists()
+                || ! $this->getMultiFactorChallenge()->hasEnabledProviders($user)) {
+                throw new SsoException('expired');
+            }
+
+            app(SsoAccounts::class)->ensureAllowed($user);
+
+            return $user;
+        } catch (SsoException) {
+            session()->forget('sso.pending');
+            $this->throwFailureValidationException();
+        }
+    }
+
+    private function authenticateWithPassword(): ?LoginResponse
+    {
+        LoginMethod::Password->forCurrentRequest();
+
+        try {
+            return parent::authenticate();
+        } catch (ValidationException $exception) {
+            foreach (array_keys($exception->errors()) as $field) {
+                if (str_starts_with($field, 'data.multiFactor.')) {
+                    $this->fireFailedEvent(Filament::auth(), $this->getUserUndertakingMultiFactorAuthentication(), []);
+                    break;
+                }
+            }
+
+            throw $exception;
+        } finally {
+            request()->attributes->remove(LoginMethod::REQUEST_ATTRIBUTE);
+        }
+    }
+
+    /**
+     * @throws NoDefaultPanelSetException
+     */
     protected function getPendingPasskey(): Passkey
     {
         $pending = session('passkeys.pending');
@@ -84,12 +191,29 @@ class Login extends \Filament\Auth\Pages\Login
     {
         $actions = parent::getFormActions();
 
-        if (config('app.identity_mode')) {
-            $actions[] = Action::make('sso_login')
-                ->url('/app/oauth/identity')
-                ->label('EF Identity')
-                ->icon('heroicon-o-cursor-arrow-rays')
+        $panel = Filament::getCurrentOrDefaultPanel();
+
+        foreach (SsoProvider::query()->where('enabled', true)->orderBy('name')->get() as $provider) {
+            $actions[] = Action::make('sso_login_'.$provider->id)
+                ->url(route('sso.login', ['provider' => $provider, 'panel' => $panel->getId()]))
+                ->label(__('sso.login_with', ['provider' => $provider->name]))
+                ->icon($provider->displayIcon())
                 ->color('gray');
+        }
+
+        return $actions;
+    }
+
+    protected function getMultiFactorChallengeFormActions(): array
+    {
+        $actions = parent::getMultiFactorChallengeFormActions();
+
+        if (session()->has('sso.pending')) {
+            $actions[] = Action::make('cancelSso')->label(__('sso.cancel'))->icon('heroicon-o-x-mark')
+                ->color('gray')->action(function (): void {
+                    session()->forget('sso.pending');
+                    $this->redirect(Filament::getLoginUrl());
+                });
         }
 
         return $actions;

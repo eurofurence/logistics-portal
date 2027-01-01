@@ -1,7 +1,9 @@
 <?php
 
+use App\Settings\FeatureSettings;
 use App\Settings\GeneralSettings;
 use App\Settings\LoginSettings;
+use App\Settings\SecuritySettings;
 use App\Settings\ThemeSettings;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelSettings\SettingsCasts\DataCast;
@@ -17,8 +19,10 @@ return [
      * put them (manually) here.
      */
     'settings' => [
+        FeatureSettings::class,
         GeneralSettings::class,
         LoginSettings::class,
+        SecuritySettings::class,
         ThemeSettings::class,
     ],
 
@@ -51,6 +55,10 @@ return [
             'model' => null,
             'table' => null,
             'connection' => null,
+        ],
+        'features' => [
+            'type' => DatabaseSettingsRepository::class,
+            'cache' => ['enabled' => false],
         ],
         'redis' => [
             'type' => RedisSettingsRepository::class,

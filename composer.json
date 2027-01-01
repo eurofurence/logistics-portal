@@ -8,7 +8,7 @@
     ],
     "license": "MIT",
     "require": {
-        "php": "^8.4",
+        "php": "^8.5",
         "althinect/filament-spatie-roles-permissions": "^3.3",
         "awcodes/filament-versions": "*",
         "awcodes/shout": "^3.0",
@@ -40,8 +40,9 @@
         "mpdf/mpdf": "^8.2",
         "njxqlus/filament-lightbox": "^3.0",
         "njxqlus/filament-progressbar": "^2.0",
+        "onelogin/php-saml": "^4.7",
         "parfaitementweb/filament-country-field": "^2.0",
-        "predis/predis": "^2.2",
+        "predis/predis": "^3.0",
         "pxlrbt/filament-spotlight": "^2.0",
         "salmanalmajali/jokes-widget": "^1.0",
         "sentry/sentry-laravel": "^4.15",
@@ -118,7 +119,7 @@
         },
         "platform": {
             "ext-pcntl": "10.0",
-            "ext-posix": "8.4"
+            "ext-posix": "8.5"
         },
         "block-insecure": false,
         "audit": {

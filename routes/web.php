@@ -4,21 +4,26 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BrandLogoController;
 use App\Http\Controllers\ClubMemberFileController;
 use App\Http\Controllers\ClubMemberPortalController;
+use App\Http\Controllers\ClubMemberSecurityController;
 use App\Http\Controllers\OrderArticleImageController;
 use App\Http\Controllers\PasskeyLoginController;
 use App\Http\Controllers\PasskeyOptionsController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\PwaManifestController;
+use App\Http\Controllers\SsoController;
 use App\Http\Middleware\CheckWhitelist;
 use App\Http\Middleware\EnsureClubMemberAccess;
+use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\StartWebSession;
 use App\Http\Middleware\UserIsLocked;
+use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\ClubMemberToken;
-use Filament\Facades\Filament;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/pwa/manifest.json', PwaManifestController::class)->name('pwa.manifest');
 Route::get('/branding/logo', BrandLogoController::class)->name('branding.logo');
@@ -31,9 +36,19 @@ Route::prefix('members')->name('member-portal.')
         Route::redirect('/', '/members/profile')->name('start');
         Route::post('locale', 'updateLocale')->name('locale.update');
         Route::get('login', 'showLogin')->name('login');
-        Route::post('login', 'login')->middleware('throttle:member-portal-login')->name('authenticate');
+        Route::post('login', 'login')->middleware('throttle:member-portal-login')->block()->name('authenticate');
+        Route::get('challenge', [ClubMemberSecurityController::class, 'showChallenge'])->name('challenge');
+        Route::post('challenge', [ClubMemberSecurityController::class, 'challenge'])
+            ->middleware('throttle:member-portal-challenge')->block()->name('challenge.verify');
+        Route::post('passkey/options', [ClubMemberSecurityController::class, 'passkeyLoginOptions'])
+            ->middleware('throttle:member-portal-token')->block()->name('passkey.options');
+        Route::post('passkey/login', [ClubMemberSecurityController::class, 'passkeyLogin'])
+            ->middleware('throttle:member-portal-token')->block()->name('passkey.login');
         Route::get('forgot-password', 'showForgotPassword')->name('forgot-password');
         Route::post('forgot-password', 'forgotPassword')->middleware('throttle:member-portal-reset')->name('request-reset');
+        Route::get('register', 'showRegistration')->name('registration');
+        Route::post('register/check', 'checkRegistration')->middleware('throttle:member-portal-token')->name('registration.check');
+        Route::post('register', 'register')->middleware('throttle:member-portal-token')->name('registration.redeem');
 
         foreach ([
             ClubMemberToken::ACTIVATION => 'activate',
@@ -41,7 +56,7 @@ Route::prefix('members')->name('member-portal.')
             ClubMemberToken::EMAIL_CHANGE => 'confirm-email',
         ] as $purpose => $path) {
             Route::get($path, 'showTokenForm')->defaults('purpose', $purpose)->name($purpose);
-            Route::post($path, 'redeemToken')->defaults('purpose', $purpose)->name($purpose.'.redeem')->middleware('throttle:member-portal-token');
+            Route::post($path, 'redeemToken')->defaults('purpose', $purpose)->name($purpose.'.redeem')->middleware('throttle:member-portal-token')->block();
         }
 
         Route::middleware(EnsureClubMemberAccess::class)->group(function (): void {
@@ -49,7 +64,16 @@ Route::prefix('members')->name('member-portal.')
             Route::patch('profile', 'updateProfile')->name('profile.update');
             Route::patch('profile/email', 'updateEmail')->middleware('throttle:member-portal-security')->name('email.update');
             Route::patch('profile/password', 'updatePassword')->middleware('throttle:member-portal-security')->name('password.update');
-            Route::post('logout', 'logout')->name('logout');
+            Route::post('logout', 'logout')->block()->name('logout');
+
+            Route::prefix('profile/security')->name('security.')->middleware('throttle:member-portal-authentication-settings')->group(function (): void {
+                Route::post('passkeys/options', [ClubMemberSecurityController::class, 'passkeyRegistrationOptions'])->block()->name('passkeys.options');
+                Route::post('passkeys', [ClubMemberSecurityController::class, 'storePasskey'])->block()->name('passkeys.store');
+                Route::delete('passkeys/{passkey}', [ClubMemberSecurityController::class, 'destroyPasskey'])->whereNumber('passkey')->block()->name('passkeys.destroy');
+                Route::post('authenticator/setup', [ClubMemberSecurityController::class, 'startAuthenticator'])->block()->name('authenticator.setup');
+                Route::post('authenticator', [ClubMemberSecurityController::class, 'enableAuthenticator'])->block()->name('authenticator.enable');
+                Route::delete('authenticator', [ClubMemberSecurityController::class, 'disableAuthenticator'])->block()->name('authenticator.disable');
+            });
         });
     });
 
@@ -142,33 +166,35 @@ Route::get('/bills/download-zip/{path}', function (string $path) {
     ]);
 })->name('bills.download-zip')->middleware('signed')->where('path', '.*');
 
-if (config('app.identity_mode')) {
-    // Eurofurence Identity SSO Routen
-    Route::redirect('/', 'https://identity.eurofurence.org/')->middleware('guest')->name('start');
+Route::redirect('/', '/app/login')->middleware('guest')->name('start');
 
-    Route::prefix('/auth')->name('auth.')->group(function () {
-        Route::get('/callback', [AuthController::class, 'loginCallback'])->middleware('guest')->name('login.callback');
-        Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
-        Route::get('/frontchannel-logout', [AuthController::class, 'logoutCallback'])->name('logout.callback');
-    });
+Route::prefix('auth')->name('auth.')->group(function (): void {
+    Route::get('callback', [SsoController::class, 'legacyCallback'])->middleware('throttle:30,1')->block(30, 5)->name('login.callback');
+    Route::post('logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+    Route::get('frontchannel-logout', [AuthController::class, 'logoutCallback'])->name('logout.callback');
+});
 
-    Route::get('/app/oauth/identity', function () {
-        return Socialite::driver('identity')->redirect();
-    });
+Route::get('/app/oauth/identity', [SsoController::class, 'legacyLogin'])
+    ->middleware(['guest', 'throttle:30,1'])->block(30, 5)->name('sso.identity.login');
 
-    Route::fallback(function () {
-        return redirect(config('auth.auth_direct_url'));
-    });
-} else {
-    // Standard-Login Routen (z.B. Filament), wenn identity_mode inaktiv ist
-    Route::redirect('/', '/app/login')->middleware('guest')->name('start');
+Route::prefix('auth/sso')->name('sso.')->middleware('throttle:30,1')->group(function (): void {
+    Route::get('{provider}/login/{panel}', [SsoController::class, 'login'])
+        ->middleware('guest')->block(30, 5)->name('login');
+    Route::get('{provider}/link/{panel}', [SsoController::class, 'link'])
+        ->middleware(['auth', 'signed'])->block(30, 5)->name('link');
+    Route::get('{provider}/test', [SsoController::class, 'test'])
+        ->middleware(['auth', 'signed'])->block(30, 5)->name('test');
+    Route::get('{provider}/oidc', [SsoController::class, 'oidcCallback'])
+        ->block(45, 5)->name('oidc.callback');
+    Route::post('{provider}/saml', [SsoController::class, 'samlPost'])
+        ->withoutMiddleware([VerifyCsrfToken::class, StartWebSession::class, ShareErrorsFromSession::class, HandleInertiaRequests::class, UserIsLocked::class, CheckWhitelist::class])
+        ->name('saml.acs');
+    Route::get('{provider}/saml', [SsoController::class, 'samlCallback'])
+        ->block(30, 5)->name('saml.complete');
+    Route::get('{provider}/saml/metadata', [SsoController::class, 'metadata'])->name('saml.metadata');
+});
 
-    Route::fallback(function () {
-        // Log::warning('BILL_DOWNLOAD: Fallback hit', ['url' => request()->fullUrl(), 'ip' => request()->ip()]);
-
-        return redirect('/app/login');
-    });
-}
+Route::fallback(fn (): RedirectResponse => redirect()->route('filament.app.auth.login'));
 
 Route::redirect('/app/artisan', '/app')->name('filament.app.pages.artisan');
 Route::redirect('/app/manage-login', '/app')->name('filament.app.pages.manage-login');
