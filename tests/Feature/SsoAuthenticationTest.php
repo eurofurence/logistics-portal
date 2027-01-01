@@ -4,6 +4,7 @@ use App\Filament\Admin\Pages\ManageLogin;
 use App\Filament\Admin\Pages\ManageSsoProviders;
 use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
+use App\Models\LoginMethod;
 use App\Models\Permission;
 use App\Models\SsoIdentity;
 use App\Models\SsoProvider;
@@ -13,7 +14,9 @@ use App\Services\OpenIdConnect;
 use App\Services\SsoAccounts;
 use App\Services\SsoException;
 use App\Settings\LoginSettings;
+use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
+use Filament\Schemas\Components\Actions;
 use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -83,12 +86,22 @@ beforeEach(function (): void {
 
 test('the login panel lists only enabled providers', function (): void {
     $enabled = SsoProvider::factory()->create(['enabled' => true, 'name' => 'Enabled Provider']);
+    $enabled->update(['configuration' => [...$enabled->configuration, 'icon' => 'heroicon-o-globe-alt']]);
+    $fallback = SsoProvider::factory()->create(['enabled' => true, 'name' => 'Default Icon Provider']);
     SsoProvider::factory()->create(['name' => 'Disabled Provider']);
     Filament::setCurrentPanel(Filament::getPanel('app'));
 
     $this->get('/')->assertRedirect('/app/login');
 
-    Livewire::test(Login::class)->assertSee($enabled->name)->assertDontSee('Disabled Provider');
+    $providerIconPath = (string) simplexml_load_string(svg('heroicon-o-globe-alt')->toHtml())->path['d'];
+    $defaultIconPath = (string) simplexml_load_string(svg('heroicon-o-cursor-arrow-rays')->toHtml())->path['d'];
+
+    Livewire::test(Login::class)->assertSee($enabled->name)->assertSee($providerIconPath)
+        ->assertSee($fallback->name)->assertSee($defaultIconPath)->assertDontSee('Disabled Provider');
+
+    $this->actingAs(User::factory()->create());
+    Livewire::test(EditProfile::class)->assertSee($enabled->name)->assertSee($providerIconPath)
+        ->assertSee($fallback->name)->assertSee($defaultIconPath);
 });
 
 test('an administrator can create and edit providers without exposing their saved secret', function (): void {
@@ -98,18 +111,38 @@ test('an administrator can create and edit providers without exposing their save
     $page = Livewire::test(ManageSsoProviders::class)
         ->mountTableAction('createProvider')
         ->set('mountedActions.0.data.name', 'Example IDP')
+        ->set('mountedActions.0.data.icon', 'heroicon-o-shield-check')
         ->set('mountedActions.0.data.protocol', SsoProvider::OIDC)
         ->set('mountedActions.0.data.discovery_url', 'https://example.test/.well-known/openid-configuration')
         ->set('mountedActions.0.data.client_id', 'portal')
         ->set('mountedActions.0.data.client_secret', 'test-secret')
+        ->set('mountedActions.0.data.external_id_attribute', 'employee_id')
+        ->set('mountedActions.0.data.email_attribute', 'work_email')
+        ->set('mountedActions.0.data.email_verified_attribute', 'work_email_verified')
+        ->set('mountedActions.0.data.name_attribute', 'display_name')
+        ->set('mountedActions.0.data.avatar_attribute', 'photo_url')
+        ->set('mountedActions.0.data.groups_attribute', 'team_ids')
         ->callMountedTableAction()->assertHasNoErrors();
 
     $provider = SsoProvider::query()->where('name', 'Example IDP')->sole();
     expect($provider->enabled)->toBeFalse()
+        ->and($provider->configuration)->toMatchArray([
+            'icon' => 'heroicon-o-shield-check',
+            'external_id_attribute' => 'employee_id',
+            'email_attribute' => 'work_email',
+            'email_verified_attribute' => 'work_email_verified',
+            'name_attribute' => 'display_name',
+            'avatar_attribute' => 'photo_url',
+            'groups_attribute' => 'team_ids',
+        ])
         ->and($provider->configuration['client_secret'])->toBe('test-secret')
         ->and($provider->getRawOriginal('configuration'))->not->toContain('test-secret');
 
     $page->mountTableAction('editProvider', $provider)->assertDontSee('test-secret')
+        ->assertSet('mountedActions.0.data.icon', 'heroicon-o-shield-check')
+        ->set('mountedActions.0.data.icon', 'https://example.test/custom.svg')
+        ->callMountedTableAction()->assertHasErrors(['mountedActions.0.data.icon'])
+        ->set('mountedActions.0.data.icon', null)
         ->set('mountedActions.0.data.name', 'Renamed Provider')
         ->set('mountedActions.0.data.client_secret', null)
         ->callMountedTableAction()->assertHasNoErrors()
@@ -117,6 +150,7 @@ test('an administrator can create and edit providers without exposing their save
         ->callTableAction('disableProvider', $provider);
 
     expect($provider->refresh()->name)->toBe('Renamed Provider')
+        ->and($provider->displayIcon())->toBe(SsoProvider::DEFAULT_ICON)
         ->and($provider->configuration['client_secret'])->toBe('test-secret')
         ->and($provider->enabled)->toBeFalse();
 });
@@ -182,9 +216,17 @@ test('EF Identity sends the same absolute callback in authorization and token re
     'default callback' => [null, 'https://portal.example.test/auth/callback'],
 ]);
 
-test('a real OIDC callback checks the signed token, PKCE and nonce', function (bool $validNonce): void {
+test('a real OIDC callback checks the signed token, PKCE and nonce before using mapped profile claims', function (bool $validNonce, bool $matchingProfile, bool $verifiedMappedEmail, bool $userInfoAvailable = true): void {
     [$privateKey, , $rsa] = ssoKeyMaterial();
     $provider = SsoProvider::factory()->create(['enabled' => true]);
+    $provider->update(['configuration' => array_replace($provider->configuration, [
+        'external_id_attribute' => 'employee_id',
+        'email_attribute' => 'work_email',
+        'email_verified_attribute' => 'work_email_verified',
+        'name_attribute' => 'display_name',
+        'avatar_attribute' => 'photo_url',
+        ...($userInfoAvailable ? ['groups_attribute' => 'team_ids'] : []),
+    ])]);
     $subject = 'stable-id';
     $issuer = 'https://8.8.8.8';
     $authQuery = [];
@@ -196,20 +238,33 @@ test('a real OIDC callback checks the signed token, PKCE and nonce', function (b
             'authorization_endpoint' => $issuer.'/authorize',
             'token_endpoint' => $issuer.'/token',
             'jwks_uri' => $issuer.'/jwks',
+            'userinfo_endpoint' => $issuer.'/userinfo',
         ]),
-        $issuer.'/token' => function () use (&$authQuery, $privateKey, $issuer, $subject, $validNonce) {
-            return Http::response(['id_token' => JWT::encode([
+        $issuer.'/token' => function () use (&$authQuery, $privateKey, $issuer, $subject, $validNonce, $userInfoAvailable) {
+            return Http::response(['access_token' => 'test-access-token', 'id_token' => JWT::encode([
                 'iss' => $issuer,
                 'aud' => 'portal',
                 'sub' => $subject,
                 'exp' => time() + 120,
                 'iat' => time(),
                 'nonce' => $validNonce ? $authQuery['nonce'] : 'wrong-nonce',
-                'name' => 'SSO User',
-                'email' => 'oidc@example.test',
+                'email' => 'personal@example.test',
                 'email_verified' => true,
+                'work_email' => 'oidc@example.test',
+                'display_name' => 'Token Display Name',
+                'groups' => ['default-team'],
+                ...($userInfoAvailable ? [] : ['work_email_verified' => true]),
             ], $privateKey, 'RS256', 'fixture')]);
         },
+        $issuer.'/userinfo' => $userInfoAvailable ? Http::response([
+            'sub' => $matchingProfile ? $subject : 'unrelated-user',
+            'employee_id' => 12345,
+            'display_name' => 'Mapped SSO User',
+            'photo_url' => 'https://images.example.test/oidc.png',
+            'team_ids' => ['warehouse', 'dispatch', 'warehouse', 42, ['unexpected' => 'object']],
+            'work_email_verified' => true,
+            ...($verifiedMappedEmail ? ['work_email' => 'oidc@example.test'] : []),
+        ]) : Http::response(status: 503),
         $issuer.'/jwks' => Http::response(['keys' => [[
             'kty' => 'RSA',
             'kid' => 'fixture',
@@ -226,11 +281,22 @@ test('a real OIDC callback checks the signed token, PKCE and nonce', function (b
         && $request['code'] === 'test-code'
         && JWT::urlsafeB64Encode(hash('sha256', $request['code_verifier'], true)) === $authQuery['code_challenge']);
 
-    if ($validNonce) {
+    if ($validNonce && $matchingProfile && $verifiedMappedEmail) {
         $response->assertRedirectToRoute('filament.app.pages.dashboard');
         $user = User::query()->where('email', 'oidc@example.test')->sole();
         $this->assertAuthenticatedAs($user);
+        expect($user->last_login_method)->toBe(LoginMethod::Sso)
+            ->and($user->last_login_sso_provider_id)->toBe($provider->id);
         $this->assertDatabaseHas('sso_identities', ['user_id' => $user->id, 'subject_hash' => hash('sha256', $subject)]);
+        $connection = $user->ssoIdentities()->sole();
+        expect($user->name)->toBe($userInfoAvailable ? 'Mapped SSO User' : 'Token Display Name')
+            ->and($user->getFilamentAvatarUrl())->toBe($userInfoAvailable ? 'https://images.example.test/oidc.png' : null)
+            ->and($connection->profile)->toMatchArray([
+                'external_id' => $userInfoAvailable ? '12345' : null,
+                'email' => 'oidc@example.test',
+                'groups' => $userInfoAvailable ? ['warehouse', 'dispatch', '42'] : ['default-team'],
+            ])
+            ->and($connection->getRawOriginal('profile'))->not->toContain('oidc@example.test');
         $this->post(route('filament.app.auth.logout'))->assertRedirectToRoute('filament.app.auth.login');
     } else {
         $response->assertRedirectToRoute('filament.app.auth.login');
@@ -239,7 +305,13 @@ test('a real OIDC callback checks the signed token, PKCE and nonce', function (b
     }
 
     $this->get($callback)->assertStatus(400);
-})->with([true, false]);
+})->with([
+    'valid' => [true, true, true],
+    'invalid nonce' => [false, true, true],
+    'mismatched UserInfo subject' => [true, false, true],
+    'verification without an email from the same source' => [true, true, false],
+    'optional UserInfo unavailable' => [true, true, true, false],
+]);
 
 test('provider state is isolated and a disable takes effect during an authentication round', function (): void {
     $provider = SsoProvider::factory()->create(['enabled' => true]);
@@ -273,8 +345,32 @@ test('a disabled provider can be tested without changing the admin session or cr
     $this->get(route('sso.oidc.callback', [$provider, 'state' => $query['state'], 'code' => 'test']))
         ->assertRedirect(ManageLogin::getUrl(['tab' => 'sso'], panel: 'admin'));
     $this->assertAuthenticatedAs($admin);
+    expect($admin->fresh()->last_login_method)->toBeNull();
     $this->assertDatabaseMissing('users', ['email' => 'outside@example.test']);
     $this->assertDatabaseCount('sso_identities', 0);
+});
+
+test('the signed test login accepts HTTPS forwarding only from a trusted proxy', function (): void {
+    $provider = SsoProvider::factory()->create();
+    $this->actingAs(ssoAdmin());
+    ssoFakeOidc(['sub' => 'subject', 'email' => 'outside@example.test']);
+
+    URL::useOrigin('https://portal.example.test');
+    URL::forceScheme('https');
+    $publicUrl = URL::temporarySignedRoute('sso.test', now()->addMinute(), ['provider' => $provider]);
+    $internalUrl = str_replace('https://', 'http://', $publicUrl);
+    $proxyAddress = '192.0.2.10';
+
+    config(['trustedproxy.proxies' => []]);
+    $this->withServerVariables(['REMOTE_ADDR' => $proxyAddress])
+        ->withHeaders(['X-Forwarded-Proto' => 'https', 'X-Forwarded-Port' => '443']);
+
+    $this->get($internalUrl)->assertForbidden();
+
+    config(['trustedproxy.proxies' => [$proxyAddress]]);
+
+    $this->get($internalUrl.'&modified=1')->assertForbidden();
+    $this->get($internalUrl)->assertRedirectContains('https://example.test/login?state=');
 });
 
 test('an existing account must connect through its authenticated profile', function (): void {
@@ -326,6 +422,8 @@ test('SSO enforces the whitelist and enrolled users still complete local MFA', f
         ->set('data.multiFactor.app.recoveryCode', 'sso-recovery-test')
         ->call('authenticate')->assertHasNoErrors()->assertRedirect();
     $this->assertAuthenticatedAs($user);
+    expect($user->fresh()->last_login_method)->toBe(LoginMethod::Sso)
+        ->and($user->fresh()->last_login_sso_provider_id)->toBe($provider->id);
 });
 
 test('subjects are scoped to their provider and an identity cannot be connected to another account', function (): void {
@@ -357,6 +455,36 @@ test('a connection can be removed only when another login method is usable', fun
     $this->assertModelExists($alternate);
 });
 
+test('a user can save and clear an HTTPS profile image that falls back when SSO has no image', function (): void {
+    $user = User::factory()->create();
+    $provider = SsoProvider::factory()->create(['enabled' => true]);
+    $connection = SsoIdentity::factory()->for($user)->for($provider, 'provider')->create();
+    $fallback = 'https://images.example.test/local.png';
+    $providerImage = 'https://images.example.test/provider.png';
+    $this->actingAs($user);
+
+    $page = Livewire::test(EditProfile::class)->assertSee(__('sso.edit_profile_image'));
+    $actions = collect($page->instance()->getSchema('content')->getFlatComponents())
+        ->first(fn ($component): bool => $component instanceof Actions && str_ends_with($component->getKey() ?? '', 'picture-actions'));
+    $action = TestAction::make('editProfilePicture')->schemaComponent(str($actions->getKey())->after('content.')->toString(), 'content');
+
+    $page->callAction($action, data: ['profile_image_url' => 'http://images.example.test/local.png'])
+        ->assertHasActionErrors(['profile_image_url']);
+    expect($user->fresh()->profile_image_url)->toBeNull();
+
+    $page->setActionData(['profile_image_url' => $fallback])->callMountedAction()->assertHasNoActionErrors();
+    expect($user->fresh()->getFilamentAvatarUrl())->toBe($fallback);
+
+    $connection->update(['profile' => ['avatar' => $providerImage]]);
+    expect($user->fresh()->getFilamentAvatarUrl())->toBe($providerImage);
+
+    app(SsoAccounts::class)->unlink($user, $connection->id);
+    expect($user->fresh()->getFilamentAvatarUrl())->toBe($fallback);
+
+    $page->callAction($action, data: ['profile_image_url' => ''])->assertHasNoActionErrors();
+    expect($user->fresh()->getFilamentAvatarUrl())->toBeNull();
+});
+
 test('SAML accepts a signed assertion bound to the browser and its request', function (bool $matchRequest): void {
     [$privateKey, $certificate] = ssoKeyMaterial();
     $provider = SsoProvider::factory()->create(['enabled' => true, 'protocol' => SsoProvider::SAML, 'configuration' => [
@@ -365,6 +493,9 @@ test('SAML accepts a signed assertion bound to the browser and its request', fun
         'certificate' => $certificate,
         'email_attribute' => 'email',
         'name_attribute' => 'displayName',
+        'external_id_attribute' => 'employeeId',
+        'avatar_attribute' => 'photoUrl',
+        'groups_attribute' => 'memberOf',
     ]]);
 
     $this->get($provider->entityId())->assertOk()->assertSee('WantAssertionsSigned="true"', escape: false);
@@ -390,6 +521,12 @@ test('SAML accepts a signed assertion bound to the browser and its request', fun
           <saml:AttributeStatement>
             <saml:Attribute Name="email"><saml:AttributeValue>saml@example.test</saml:AttributeValue></saml:Attribute>
             <saml:Attribute Name="displayName"><saml:AttributeValue>SAML User</saml:AttributeValue></saml:Attribute>
+            <saml:Attribute Name="employeeId"><saml:AttributeValue>employee-42</saml:AttributeValue></saml:Attribute>
+            <saml:Attribute Name="photoUrl"><saml:AttributeValue>https://images.example.test/saml.png</saml:AttributeValue></saml:Attribute>
+            <saml:Attribute Name="memberOf">
+              <saml:AttributeValue>Warehouse</saml:AttributeValue>
+              <saml:AttributeValue>Dispatch</saml:AttributeValue>
+            </saml:Attribute>
           </saml:AttributeStatement>
         </saml:Assertion>
         XML;
@@ -415,7 +552,16 @@ test('SAML accepts a signed assertion bound to the browser and its request', fun
 
     if ($matchRequest) {
         $result->assertRedirectToRoute('filament.app.pages.dashboard');
-        $this->assertAuthenticatedAs(User::query()->where('email', 'saml@example.test')->sole());
+        $user = User::query()->where('email', 'saml@example.test')->sole();
+        $this->assertAuthenticatedAs($user);
+        $connection = $user->ssoIdentities()->sole();
+        expect($connection->profile)->toMatchArray([
+            'external_id' => 'employee-42',
+            'name' => 'SAML User',
+            'groups' => ['Warehouse', 'Dispatch'],
+        ])
+            ->and($connection->subject_hash)->toBe(hash('sha256', 'stable-saml-user'))
+            ->and($user->getFilamentAvatarUrl())->toBe('https://images.example.test/saml.png');
     } else {
         $result->assertRedirectToRoute('filament.app.auth.login');
         $this->assertGuest();

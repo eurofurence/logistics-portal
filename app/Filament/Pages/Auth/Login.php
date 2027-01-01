@@ -2,6 +2,7 @@
 
 namespace App\Filament\Pages\Auth;
 
+use App\Models\LoginMethod;
 use App\Models\SsoProvider;
 use App\Models\User;
 use App\Models\Whitelist;
@@ -60,6 +61,7 @@ class Login extends \Filament\Auth\Pages\Login
 
         $passkey = $this->getPendingPasskey();
         $pending = session()->pull('passkeys.pending');
+        LoginMethod::Passkey->forCurrentRequest();
         Filament::auth()->login($passkey->authenticatable, $pending['remember']);
         session()->regenerate();
         event(new PasskeyUsedToAuthenticateEvent($passkey, AuthenticateUsingPasskeysRequest::createFrom(request())));
@@ -84,7 +86,7 @@ class Login extends \Filament\Auth\Pages\Login
         $provider = SsoProvider::query()->findOrFail(session()->pull('sso.pending')['provider']);
         session()->forget('sso.flows');
         session()->put('sso.session_provider', $provider->legacy_key);
-        $user->forceFill(['last_login' => now()])->save();
+        LoginMethod::Sso->forCurrentRequest($provider->id);
         Filament::auth()->login($user);
         session()->regenerate();
 
@@ -138,6 +140,8 @@ class Login extends \Filament\Auth\Pages\Login
 
     private function authenticateWithPassword(): ?LoginResponse
     {
+        LoginMethod::Password->forCurrentRequest();
+
         try {
             return parent::authenticate();
         } catch (ValidationException $exception) {
@@ -149,6 +153,8 @@ class Login extends \Filament\Auth\Pages\Login
             }
 
             throw $exception;
+        } finally {
+            request()->attributes->remove(LoginMethod::REQUEST_ATTRIBUTE);
         }
     }
 
@@ -191,7 +197,7 @@ class Login extends \Filament\Auth\Pages\Login
             $actions[] = Action::make('sso_login_'.$provider->id)
                 ->url(route('sso.login', ['provider' => $provider, 'panel' => $panel->getId()]))
                 ->label(__('sso.login_with', ['provider' => $provider->name]))
-                ->icon('heroicon-o-cursor-arrow-rays')
+                ->icon($provider->displayIcon())
                 ->color('gray');
         }
 

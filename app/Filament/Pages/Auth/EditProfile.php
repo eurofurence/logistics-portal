@@ -5,15 +5,19 @@ namespace App\Filament\Pages\Auth;
 use App\Models\SsoIdentity;
 use App\Models\SsoProvider;
 use App\Models\User;
+use App\Services\ProfileImageUrl;
 use App\Services\SsoAccounts;
 use App\Services\SsoException;
 use App\Settings\LoginSettings;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Actions;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Livewire;
 use Filament\Schemas\Components\Section;
@@ -65,8 +69,39 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
                         ->visible(fn (): bool => app(LoginSettings::class)->two_factor_enabled || app(LoginSettings::class)->passkeys_enabled),
                     Tab::make(__('sso.profile'))->key('sso')->icon('heroicon-o-link')
                         ->schema(fn (): array => $this->ssoConnections()),
+                    Tab::make(__('general.profile_picture'))->key('profile-picture', isInheritable: false)->icon('heroicon-o-photo')
+                        ->schema([$this->profilePicture()]),
                 ]),
         ]);
+    }
+
+    private function profilePicture(): Section
+    {
+        return Section::make(__('general.profile_picture'))->icon('heroicon-o-photo')
+            ->description(__('sso.profile_image_help'))
+            ->schema([
+                ImageEntry::make('current_profile_image')->hiddenLabel()->circular()->imageSize(64)
+                    ->state(fn (): ?string => $this->getUser()->getFilamentAvatarUrl())
+                    ->visible(fn (): bool => filled($this->getUser()->getFilamentAvatarUrl()))
+                    ->extraImgAttributes(['referrerpolicy' => 'no-referrer']),
+                Actions::make([
+                    Action::make('editProfilePicture')->label(__('sso.edit_profile_image'))->icon('heroicon-o-pencil-square')
+                        ->fillForm(fn (): array => ['profile_image_url' => $this->getUser()->profile_image_url])
+                        ->schema([
+                            TextInput::make('profile_image_url')->label(__('sso.profile_image_url'))->url()->nullable()
+                                ->maxLength(ProfileImageUrl::MAX_LENGTH)->helperText(__('sso.profile_image_clear'))
+                                ->rules([fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                                    if (ProfileImageUrl::normalize($value) === null) {
+                                        $fail(__('sso.errors.https'));
+                                    }
+                                }]),
+                        ])
+                        ->action(function (array $data): void {
+                            $this->getUser()->forceFill(['profile_image_url' => ProfileImageUrl::normalize($data['profile_image_url'] ?? null)])->save();
+                            Notification::make()->success()->title(__('sso.profile_image_saved'))->send();
+                        }),
+                ])->key('picture-actions'),
+            ]);
     }
 
     private function ssoConnections(): array
@@ -86,7 +121,7 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
             $connection = $connections->get($provider->id);
             $status = $connection ? ($provider->enabled ? 'connected' : 'connected_disabled') : 'not_connected';
 
-            return Section::make($provider->name)->key('sso-provider-'.$provider->id)->compact()->schema([
+            return Section::make($provider->name)->icon($provider->displayIcon())->key('sso-provider-'.$provider->id)->compact()->schema([
                 TextEntry::make('status-'.$provider->id)->label(__('sso.status'))->state(__('sso.'.$status)),
                 $connection ? $this->disconnectSsoAction($user, $connection) : $this->connectSsoAction($provider),
             ]);
@@ -120,6 +155,7 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
 
                 try {
                     app(SsoAccounts::class)->unlink($user, $connection->id);
+                    $user->refresh();
                     Notification::make()->success()->title(__('sso.disconnected'))->send();
                 } catch (SsoException $exception) {
                     Notification::make()->danger()->title(__('sso.errors.'.$exception->reason))->send();

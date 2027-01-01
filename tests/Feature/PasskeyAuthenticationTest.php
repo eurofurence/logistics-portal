@@ -4,6 +4,7 @@ use App\Filament\Admin\Pages\ManageLogin;
 use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\ManagePasskeys;
+use App\Models\LoginMethod;
 use App\Models\Permission;
 use App\Models\User;
 use App\Notifications\FailedLoginWarning;
@@ -77,7 +78,8 @@ test('logs in with a verified passkey when two factor authentication is disabled
 
     $this->assertAuthenticatedAs($user);
     Notification::assertSentToTimes($user, NewLoginWarning::class, 1);
-    expect($user->fresh()->last_login)->not->toBeNull();
+    expect($user->fresh()->last_login)->not->toBeNull()
+        ->and($user->fresh()->last_login_method)->toBe(LoginMethod::Passkey);
 })->with(['app', 'admin']);
 
 test('rejects verified passkeys for locked users or users without panel or whitelist access', function (string $panel, bool $locked, bool $panelAccess, bool $whitelist) {
@@ -136,7 +138,8 @@ test('keeps verified passkey users unauthenticated until they pass two factor au
         ->call('authenticate')->assertHasNoFormErrors()->assertRedirect();
 
     $this->assertAuthenticatedAs($user);
-    expect($user->fresh()->failed_login_attempts)->toBe(0);
+    expect($user->fresh()->failed_login_attempts)->toBe(0)
+        ->and($user->fresh()->last_login_method)->toBe(LoginMethod::Passkey);
     expect(session('passkeys.pending'))->toBeNull();
     expect($user->fresh()->getAppAuthenticationRecoveryCodes())->toBe([]);
 })->with(['app', 'admin']);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Filament\Admin\Pages\ManageLogin;
+use App\Models\LoginMethod;
 use App\Models\SsoProvider;
 use App\Models\User;
 use App\Services\OpenIdConnect;
@@ -232,7 +233,7 @@ class SsoController extends Controller
 
         $request->session()->forget(['sso.pending', 'passkeys.pending', 'sso.flows']);
         $request->session()->put('sso.session_provider', $provider->legacy_key);
-        $user->forceFill(['last_login' => now()])->save();
+        LoginMethod::Sso->forCurrentRequest($provider->id);
         Filament::auth()->login($user);
         $request->session()->regenerate();
 

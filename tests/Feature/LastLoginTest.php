@@ -1,6 +1,7 @@
 <?php
 
 use App\Filament\Pages\Auth\Login;
+use App\Models\LoginMethod;
 use App\Models\Permission;
 use App\Models\User;
 use Filament\Facades\Filament;
@@ -19,7 +20,12 @@ test('records the last login after a successful password login', function (strin
         ->assertRedirect();
 
     $this->assertAuthenticatedAs($user);
-    $this->assertDatabaseHas('users', ['id' => $user->id, 'last_login' => now()->toDateTimeString()]);
+    $this->assertDatabaseHas('users', [
+        'id' => $user->id,
+        'last_login' => now()->toDateTimeString(),
+        'last_login_method' => LoginMethod::Password->value,
+        'last_login_sso_provider_id' => null,
+    ]);
 })->with(['app', 'admin'])->with([
     'first login' => null,
     'subsequent login' => '2025-01-01 12:00:00',

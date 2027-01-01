@@ -7,6 +7,7 @@ use App\Models\Permission as AppPermission;
 use App\Models\Role as AppRole;
 use App\Notifications\FailedLoginWarning;
 use App\Notifications\NewLoginWarning;
+use App\Services\ProfileImageUrl;
 use App\Settings\LoginSettings;
 use Database\Factories\UserFactory;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthentication;
@@ -19,6 +20,7 @@ use Filament\Panel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphToMany;
@@ -46,6 +48,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property string|null $ex_id
  * @property array<array-key, mixed>|null $ex_groups
  * @property string|null $avatar
+ * @property string|null $profile_image_url
  * @property int $locked
  * @property int $failed_login_attempts
  * @property string|null $comment
@@ -53,6 +56,8 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $last_login
+ * @property LoginMethod|null $last_login_method
+ * @property int|null $last_login_sso_provider_id
  * @property list<string>|null $known_login_devices
  * @property list<string>|null $known_login_ips
  * @property bool $separated_rights
@@ -142,10 +147,13 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
      */
     protected $hidden = [
         'password',
+        'profile_image_url',
         'remember_token',
         'failed_login_attempts',
         'known_login_devices',
         'known_login_ips',
+        'last_login_method',
+        'last_login_sso_provider_id',
     ];
 
     /**
@@ -154,9 +162,11 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
      * @var array<string, string>
      */
     protected $casts = [
+        'profile_image_url' => 'encrypted',
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
         'last_login' => 'datetime',
+        'last_login_method' => LoginMethod::class,
         'known_login_devices' => 'array',
         'known_login_ips' => 'array',
         'ex_groups' => 'array',
@@ -199,7 +209,21 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function getFilamentAvatarUrl(): ?string
     {
-        return $this->avatar;
+        $connection = $this->loadMissing('ssoIdentities.provider')->ssoIdentities
+            ->sortBy([['updated_at', 'desc'], ['id', 'desc']])
+            ->first(fn (SsoIdentity $identity): bool => $identity->provider->enabled && filled($identity->profile['avatar'] ?? null));
+
+        return $connection?->profile['avatar'] ?? $this->profile_image_url ?? ProfileImageUrl::normalize($this->avatar);
+    }
+
+    public function ssoIdentities(): HasMany
+    {
+        return $this->hasMany(SsoIdentity::class);
+    }
+
+    public function lastLoginSsoProvider(): BelongsTo
+    {
+        return $this->belongsTo(SsoProvider::class, 'last_login_sso_provider_id');
     }
 
     /**

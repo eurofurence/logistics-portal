@@ -12,6 +12,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -52,7 +53,7 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
             ->query(SsoProvider::query()->when(! $authorized(), fn ($query) => $query->whereRaw('1 = 0')))
             ->defaultSort('name')
             ->columns([
-                TextColumn::make('name')->label(__('general.name')),
+                TextColumn::make('name')->label(__('general.name'))->icon(fn (SsoProvider $record): string => $record->displayIcon()),
                 TextColumn::make('protocol')->label(__('sso.protocol'))->formatStateUsing(fn (string $state): string => $state === SsoProvider::OIDC ? 'OpenID Connect' : 'SAML 2.0'),
                 IconColumn::make('enabled')->label(__('sso.enabled'))->boolean(),
                 TextColumn::make('callback')->label(__('sso.callback'))->state(fn (SsoProvider $record): string => $record->callbackUrl())->copyable()->wrap(),
@@ -110,6 +111,9 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
 
         return [
             TextInput::make('name')->label(__('general.name'))->required()->maxLength(100),
+            Select::make('icon')->label(__('sso.provider_icon'))->placeholder(__('sso.default_icon'))
+                ->options(fn (): array => array_map(fn (string $name): string => __('sso.provider_icons.'.$name), SsoProvider::ICONS))
+                ->live()->suffixIcon(fn (mixed $state): string => SsoProvider::iconFor($state)),
             Select::make('protocol')->label(__('sso.protocol'))
                 ->options([SsoProvider::OIDC => 'OpenID Connect', SsoProvider::SAML => 'SAML 2.0'])
                 ->required()->default(SsoProvider::OIDC)->live()->disabled(fn (?SsoProvider $record): bool => $record !== null),
@@ -126,8 +130,26 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
             Textarea::make('certificate')->label(__('sso.certificate'))->visible($saml)->required()->maxLength(8192)->rules([fn (): Closure => $this->certificate(...)]),
             TextInput::make('subject_attribute')->label(__('sso.subject_attribute'))->visible($saml)->maxLength(255)
                 ->helperText(__('sso.subject_help'))->disabled(fn (?SsoProvider $record): bool => $record !== null && $record->identities()->exists()),
-            TextInput::make('email_attribute')->label(__('sso.email_attribute'))->visible($saml)->required()->maxLength(255),
-            TextInput::make('name_attribute')->label(__('sso.name_attribute'))->visible($saml)->maxLength(255),
+            Section::make(__('sso.field_mapping'))->icon('heroicon-o-arrows-right-left')->columnSpanFull()->columns(2)
+                ->description(fn (Get $get): string => __($oidc($get) ? 'sso.oidc_mapping_help' : 'sso.saml_mapping_help'))
+                ->schema([
+                    TextInput::make('external_id_attribute')->label(__('general.external_id'))->maxLength(255)
+                        ->placeholder(fn (Get $get): ?string => $oidc($get) ? 'sub' : null)
+                        ->helperText(__('sso.external_id_help')),
+                    TextInput::make('name_attribute')->label(__('general.name'))->maxLength(255)
+                        ->placeholder(fn (Get $get): ?string => $oidc($get) ? 'name' : null),
+                    TextInput::make('email_attribute')->label(__('general.email'))->required($saml)->maxLength(255)
+                        ->placeholder(fn (Get $get): ?string => $oidc($get) ? 'email' : null)->live(onBlur: true),
+                    TextInput::make('email_verified_attribute')->label(__('sso.email_verified_attribute'))->visible($oidc)->maxLength(255)
+                        ->required(fn (Get $get): bool => filled($get('email_attribute')) && $get('email_attribute') !== 'email')
+                        ->placeholder(fn (Get $get): ?string => blank($get('email_attribute')) || $get('email_attribute') === 'email' ? 'email_verified' : null)
+                        ->helperText(__('sso.email_verified_help')),
+                    TextInput::make('avatar_attribute')->label(__('general.profile_picture'))->maxLength(255)
+                        ->placeholder(fn (Get $get, ?SsoProvider $record): ?string => $oidc($get) ? ($record?->isIdentity() ? 'avatar' : 'picture') : null),
+                    TextInput::make('groups_attribute')->label(__('sso.groups_attribute'))->maxLength(255)
+                        ->placeholder(fn (Get $get): ?string => $oidc($get) ? 'groups' : null)
+                        ->helperText(__('sso.groups_attribute_help')),
+                ]),
         ];
     }
 
@@ -137,8 +159,9 @@ class ManageSsoProviders extends Component implements HasActions, HasSchemas, Ha
             $record = $record->exists ? SsoProvider::query()->lockForUpdate()->findOrFail($record->id) : $record;
             $protocol = $record->protocol ?? $data['protocol'];
             $fields = $protocol === SsoProvider::OIDC
-                ? ['discovery_url', 'client_id', 'client_secret']
-                : ['entity_id', 'login_url', 'certificate', 'subject_attribute', 'email_attribute', 'name_attribute'];
+                ? ['discovery_url', 'client_id', 'client_secret', 'email_verified_attribute']
+                : ['entity_id', 'login_url', 'certificate', 'subject_attribute'];
+            array_push($fields, 'icon', 'external_id_attribute', 'email_attribute', 'name_attribute', 'avatar_attribute', 'groups_attribute');
 
             if ($record->isIdentity()) {
                 $fields[] = 'redirect_uri';

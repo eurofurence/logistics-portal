@@ -123,25 +123,64 @@ class OpenIdConnect
             throw new SsoException('claims');
         }
 
-        if ($provider->isIdentity() || ! isset($claims['email'], $claims['email_verified'])) {
-            $userinfo = $metadata['userinfo_endpoint'] ?? null;
+        $mapping = $provider->oidcProfileClaims();
+        $emailClaim = $mapping['email'];
+        $verificationClaim = $mapping['email_verified'];
 
-            if (is_string($userinfo) && is_string($tokens['access_token'] ?? null) && $tokens['access_token'] !== '') {
-                $profile = $this->request($userinfo, 'profile', bearer: $tokens['access_token']);
-
-                if (($profile['sub'] ?? null) !== $claims['sub']) {
-                    throw new SsoException('profile');
-                }
-
-                $claims = array_replace($claims, array_intersect_key($profile, array_flip(['email', 'email_verified', 'name', 'avatar', 'groups'])));
-            }
-        }
-
-        if (($claims['email_verified'] ?? null) !== true) {
+        if ($verificationClaim === null) {
             throw new SsoException('email');
         }
 
-        return $claims;
+        $profileClaims = [$mapping['external_id'], $mapping['name'], $mapping['avatar'], $mapping['groups']];
+        $pictureFallback = $provider->isIdentity() && blank($configuration['avatar_attribute'] ?? null);
+
+        if ($pictureFallback) {
+            $profileClaims[] = 'picture';
+        }
+
+        $requiresUserInfo = $provider->isIdentity() || ! isset($claims[$emailClaim]) || ($claims[$verificationClaim] ?? null) !== true;
+        $profile = null;
+
+        if ($requiresUserInfo || array_diff($profileClaims, array_keys($claims)) !== []) {
+            $userinfo = $metadata['userinfo_endpoint'] ?? null;
+
+            if (is_string($userinfo) && is_string($tokens['access_token'] ?? null) && $tokens['access_token'] !== '') {
+                try {
+                    $profile = $this->request($userinfo, 'profile', bearer: $tokens['access_token']);
+                } catch (SsoException $exception) {
+                    if ($requiresUserInfo) {
+                        throw $exception;
+                    }
+                }
+
+                if ($profile !== null && ($profile['sub'] ?? null) !== $claims['sub']) {
+                    throw new SsoException('profile');
+                }
+            }
+        }
+
+        $profile ??= [];
+        $emailSource = $requiresUserInfo && array_key_exists($emailClaim, $profile) && array_key_exists($verificationClaim, $profile)
+            ? $profile
+            : $claims;
+
+        if (($emailSource[$verificationClaim] ?? null) !== true) {
+            throw new SsoException('email');
+        }
+
+        $profile = array_replace($claims, $profile);
+
+        return [
+            'sub' => $claims['sub'],
+            'external_id' => $profile[$mapping['external_id']] ?? null,
+            'email' => $emailSource[$emailClaim] ?? null,
+            'email_verified' => true,
+            'name' => $profile[$mapping['name']] ?? null,
+            'avatar' => ProfileImageUrl::normalize($profile[$mapping['avatar']] ?? null)
+                ?? ($pictureFallback ? ProfileImageUrl::normalize($profile['picture'] ?? null) : null),
+            'groups' => $profile['groups'] ?? [],
+            'mapped_groups' => $profile[$mapping['groups']] ?? [],
+        ];
     }
 
     private function request(string $url, string $step, ?array $form = null, array $basic = [], ?string $bearer = null): array

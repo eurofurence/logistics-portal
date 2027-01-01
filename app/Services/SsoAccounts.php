@@ -13,6 +13,7 @@ use App\Settings\LoginSettings;
 use Filament\Panel;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 
 class SsoAccounts
@@ -20,9 +21,18 @@ class SsoAccounts
     public function resolve(SsoProvider $provider, array $claims, ?User $linkTo = null, ?Panel $panel = null): User
     {
         $subjectHash = hash('sha256', $claims['sub']);
+        $externalId = $claims['external_id'] ?? null;
+        $name = $claims['name'] ?? null;
+        $profile = [
+            'external_id' => is_string($externalId) || is_int($externalId) ? Str::limit(trim((string) $externalId), 1024, '') : null,
+            'email' => $claims['email'],
+            'name' => is_string($name) ? Str::limit(trim($name), 255, '') : null,
+            'avatar' => ProfileImageUrl::normalize($claims['avatar'] ?? null),
+            'groups' => $this->profileGroups($claims['mapped_groups'] ?? []),
+        ];
 
         try {
-            return DB::transaction(function () use ($provider, $claims, $linkTo, $subjectHash, $panel): User {
+            return DB::transaction(function () use ($provider, $claims, $linkTo, $subjectHash, $panel, $profile): User {
                 $currentProvider = SsoProvider::query()->lockForUpdate()->findOrFail($provider->id);
 
                 if (! $currentProvider->enabled || $currentProvider->revision !== $provider->revision) {
@@ -36,6 +46,8 @@ class SsoAccounts
                     $this->ensureAllowed($user);
 
                     if ($connection?->user_id === $user->id) {
+                        $connection->update(['profile' => $profile]);
+
                         return $user;
                     }
 
@@ -43,7 +55,7 @@ class SsoAccounts
                         throw new SsoException('linked');
                     }
 
-                    $this->connect($provider, $user, $subjectHash, $claims['sub']);
+                    $this->connect($provider, $user, $subjectHash, $claims['sub'], $profile);
 
                     return $user;
                 }
@@ -76,7 +88,9 @@ class SsoAccounts
                     $user->name = $this->availableName($claims['name'] ?? null, $email);
                     $user->email_verified_at = ($claims['email_verified'] ?? false) ? now() : null;
                     $user->save();
-                    $this->connect($provider, $user, $subjectHash, $claims['sub']);
+                    $this->connect($provider, $user, $subjectHash, $claims['sub'], $profile);
+                } else {
+                    $connection->update(['profile' => $profile]);
                 }
 
                 if ($provider->isIdentity()) {
@@ -111,32 +125,74 @@ class SsoAccounts
                 ->whereHas('provider', fn ($query) => $query->where('enabled', true))->exists();
     }
 
-    public function unlink(User $owner, int $connectionId): void
+    public function unlink(User $owner, int $connectionId, ?User $administrator = null): void
     {
-        DB::transaction(function () use ($owner, $connectionId): void {
+        $providerId = $owner->ssoIdentities()->findOrFail($connectionId)->sso_provider_id;
+
+        DB::transaction(function () use ($owner, $connectionId, $providerId, $administrator): void {
+            SsoProvider::query()->lockForUpdate()->findOrFail($providerId);
             $user = User::query()->lockForUpdate()->findOrFail($owner->id);
-            $this->ensureAllowed($user);
-            $connection = SsoIdentity::query()->where('user_id', $user->id)->findOrFail($connectionId);
+
+            if ($administrator) {
+                Gate::forUser($administrator)->authorize('update', $user);
+            } else {
+                $this->ensureAllowed($user);
+            }
+
+            $connection = $user->ssoIdentities()->findOrFail($connectionId);
 
             if (! $this->canUnlink($user, $connection)) {
                 throw new SsoException('last_method');
             }
 
             if ($connection->provider->isIdentity()) {
-                $user->forceFill(['ex_id' => null])->save();
+                $user->forceFill(['ex_id' => null, 'avatar' => null])->save();
             }
 
             $connection->delete();
         }, 3);
     }
 
-    private function connect(SsoProvider $provider, User $user, string $subjectHash, string $subject): void
+    /** @param array{external_id: ?string, email: string, name: ?string, avatar: ?string, groups: list<string>} $profile */
+    private function connect(SsoProvider $provider, User $user, string $subjectHash, string $subject, array $profile): void
     {
-        $provider->identities()->create(['user_id' => $user->id, 'subject_hash' => $subjectHash]);
+        $provider->identities()->create(['user_id' => $user->id, 'subject_hash' => $subjectHash, 'profile' => $profile]);
 
         if ($provider->isIdentity()) {
             $user->forceFill(['ex_id' => $subject])->save();
         }
+    }
+
+    /** @return list<string> */
+    private function profileGroups(mixed $value): array
+    {
+        $groups = is_array($value) ? $value : [$value];
+        $uniqueGroups = [];
+        $encodedBytes = 0;
+
+        foreach ($groups as $group) {
+            if (! is_string($group) && ! is_int($group)) {
+                continue;
+            }
+
+            $group = trim((string) $group);
+
+            if ($group === '' || isset($uniqueGroups[$group])) {
+                continue;
+            }
+
+            $encoded = json_encode($group);
+
+            // Limit the encoded group list so the encrypted profile fits in its TEXT column.
+            if ($encoded === false || $encodedBytes + strlen($encoded) + 1 > 12000) {
+                continue;
+            }
+
+            $uniqueGroups[$group] = $group;
+            $encodedBytes += strlen($encoded) + 1;
+        }
+
+        return array_values($uniqueGroups);
     }
 
     private function ensureWhitelist(string $email, bool $required = false): void
@@ -162,8 +218,6 @@ class SsoAccounts
     {
         $groups = array_values(array_filter(is_array($claims['groups'] ?? null) ? $claims['groups'] : [], fn (mixed $group): bool => is_string($group) || is_int($group)));
         $name = is_string($claims['name'] ?? null) ? Str::limit(trim($claims['name']), 255, '') : '';
-        $avatar = $claims['avatar'] ?? null;
-
         if ($name !== '' && ! User::withTrashed()->whereKeyNot($user->id)->where('name', $name)->exists()) {
             $user->name = $name;
         }
@@ -172,7 +226,7 @@ class SsoAccounts
             'email' => $claims['email'],
             'email_verified_at' => now(),
             'ex_groups' => $groups,
-            'avatar' => is_string($avatar) && str_starts_with($avatar, 'https://') && strlen($avatar) <= 255 ? $avatar : null,
+            'avatar' => null,
         ])->save();
 
         if ($groups === []) {

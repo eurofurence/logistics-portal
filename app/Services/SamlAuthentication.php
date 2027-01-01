@@ -48,6 +48,7 @@ class SamlAuthentication
             $attributes = $response->getAttributes();
             $configuration = $provider->configuration;
             $subjectAttribute = $configuration['subject_attribute'] ?? null;
+            $groupsAttribute = $configuration['groups_attribute'] ?? null;
             $subject = filled($subjectAttribute)
                 ? $this->attribute($attributes, $subjectAttribute)
                 : ($response->getNameIdFormat() === Constants::NAMEID_PERSISTENT ? $response->getNameId() : null);
@@ -58,8 +59,13 @@ class SamlAuthentication
 
             return [
                 'sub' => $subject,
+                'external_id' => filled($configuration['external_id_attribute'] ?? null)
+                    ? $this->attribute($attributes, $configuration['external_id_attribute'])
+                    : $subject,
                 'email' => $this->attribute($attributes, $configuration['email_attribute'] ?? null),
                 'name' => $this->attribute($attributes, $configuration['name_attribute'] ?? null),
+                'avatar' => $this->attribute($attributes, $configuration['avatar_attribute'] ?? null),
+                'mapped_groups' => $groupsAttribute !== null ? ($attributes[$groupsAttribute] ?? []) : [],
                 'email_verified' => false,
             ];
         } catch (Error|ValidationError) {
