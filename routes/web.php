@@ -10,15 +10,20 @@ use App\Http\Controllers\PasskeyLoginController;
 use App\Http\Controllers\PasskeyOptionsController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\PwaManifestController;
+use App\Http\Controllers\SsoController;
 use App\Http\Middleware\CheckWhitelist;
 use App\Http\Middleware\EnsureClubMemberAccess;
+use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\StartWebSession;
 use App\Http\Middleware\UserIsLocked;
+use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\ClubMemberToken;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/pwa/manifest.json', PwaManifestController::class)->name('pwa.manifest');
 Route::get('/branding/logo', BrandLogoController::class)->name('branding.logo');
@@ -161,33 +166,35 @@ Route::get('/bills/download-zip/{path}', function (string $path) {
     ]);
 })->name('bills.download-zip')->middleware('signed')->where('path', '.*');
 
-if (config('app.identity_mode')) {
-    // Eurofurence Identity SSO Routen
-    Route::redirect('/', 'https://identity.eurofurence.org/')->middleware('guest')->name('start');
+Route::redirect('/', '/app/login')->middleware('guest')->name('start');
 
-    Route::prefix('/auth')->name('auth.')->group(function () {
-        Route::get('/callback', [AuthController::class, 'loginCallback'])->middleware('guest')->name('login.callback');
-        Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
-        Route::get('/frontchannel-logout', [AuthController::class, 'logoutCallback'])->name('logout.callback');
-    });
+Route::prefix('auth')->name('auth.')->group(function (): void {
+    Route::get('callback', [SsoController::class, 'legacyCallback'])->middleware('throttle:30,1')->block(30, 5)->name('login.callback');
+    Route::post('logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
+    Route::get('frontchannel-logout', [AuthController::class, 'logoutCallback'])->name('logout.callback');
+});
 
-    Route::get('/app/oauth/identity', function () {
-        return Socialite::driver('identity')->redirect();
-    });
+Route::get('/app/oauth/identity', [SsoController::class, 'legacyLogin'])
+    ->middleware(['guest', 'throttle:30,1'])->block(30, 5)->name('sso.identity.login');
 
-    Route::fallback(function () {
-        return redirect(config('auth.auth_direct_url'));
-    });
-} else {
-    // Standard-Login Routen (z.B. Filament), wenn identity_mode inaktiv ist
-    Route::redirect('/', '/app/login')->middleware('guest')->name('start');
+Route::prefix('auth/sso')->name('sso.')->middleware('throttle:30,1')->group(function (): void {
+    Route::get('{provider}/login/{panel}', [SsoController::class, 'login'])
+        ->middleware('guest')->block(30, 5)->name('login');
+    Route::get('{provider}/link/{panel}', [SsoController::class, 'link'])
+        ->middleware(['auth', 'signed'])->block(30, 5)->name('link');
+    Route::get('{provider}/test', [SsoController::class, 'test'])
+        ->middleware(['auth', 'signed'])->block(30, 5)->name('test');
+    Route::get('{provider}/oidc', [SsoController::class, 'oidcCallback'])
+        ->block(45, 5)->name('oidc.callback');
+    Route::post('{provider}/saml', [SsoController::class, 'samlPost'])
+        ->withoutMiddleware([VerifyCsrfToken::class, StartWebSession::class, ShareErrorsFromSession::class, HandleInertiaRequests::class, UserIsLocked::class, CheckWhitelist::class])
+        ->name('saml.acs');
+    Route::get('{provider}/saml', [SsoController::class, 'samlCallback'])
+        ->block(30, 5)->name('saml.complete');
+    Route::get('{provider}/saml/metadata', [SsoController::class, 'metadata'])->name('saml.metadata');
+});
 
-    Route::fallback(function () {
-        // Log::warning('BILL_DOWNLOAD: Fallback hit', ['url' => request()->fullUrl(), 'ip' => request()->ip()]);
-
-        return redirect('/app/login');
-    });
-}
+Route::fallback(fn (): RedirectResponse => redirect()->route('filament.app.auth.login'));
 
 Route::redirect('/app/artisan', '/app')->name('filament.app.pages.artisan');
 Route::redirect('/app/manage-login', '/app')->name('filament.app.pages.manage-login');

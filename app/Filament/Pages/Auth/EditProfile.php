@@ -2,10 +2,17 @@
 
 namespace App\Filament\Pages\Auth;
 
+use App\Models\SsoIdentity;
+use App\Models\SsoProvider;
+use App\Models\User;
+use App\Services\SsoAccounts;
+use App\Services\SsoException;
 use App\Settings\LoginSettings;
 use Filament\Actions\Action;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\CheckboxList;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Livewire;
@@ -13,6 +20,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\URL;
 
 class EditProfile extends \Filament\Auth\Pages\EditProfile
 {
@@ -41,7 +49,7 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
     public function content(Schema $schema): Schema
     {
         return $schema->components([
-            Tabs::make('profile-tabs')
+            Tabs::make('profile-tabs')->persistTabInQueryString()
                 ->tabs([
                     Tab::make('notifications')
                         ->label(__('general.notifications'))
@@ -55,8 +63,68 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
                             $this->getPasskeyContentComponent(),
                         ]))
                         ->visible(fn (): bool => app(LoginSettings::class)->two_factor_enabled || app(LoginSettings::class)->passkeys_enabled),
+                    Tab::make(__('sso.profile'))->key('sso')->icon('heroicon-o-link')
+                        ->schema(fn (): array => $this->ssoConnections()),
                 ]),
         ]);
+    }
+
+    private function ssoConnections(): array
+    {
+        $user = Filament::auth()->user();
+        abort_unless($user instanceof User, 403);
+        $connections = SsoIdentity::query()->where('user_id', $user->id)->get()->keyBy('sso_provider_id');
+        $providers = SsoProvider::query()
+            ->where(fn ($query) => $query->where('enabled', true)->orWhereIn('id', $connections->keys()->all()))
+            ->orderBy('name')->get();
+
+        if ($providers->isEmpty()) {
+            return [TextEntry::make('noSsoProviders')->hiddenLabel()->state(__('sso.none_available'))];
+        }
+
+        return $providers->map(function (SsoProvider $provider) use ($connections, $user): Section {
+            $connection = $connections->get($provider->id);
+            $status = $connection ? ($provider->enabled ? 'connected' : 'connected_disabled') : 'not_connected';
+
+            return Section::make($provider->name)->key('sso-provider-'.$provider->id)->compact()->schema([
+                TextEntry::make('status-'.$provider->id)->label(__('sso.status'))->state(__('sso.'.$status)),
+                $connection ? $this->disconnectSsoAction($user, $connection) : $this->connectSsoAction($provider),
+            ]);
+        })->all();
+    }
+
+    private function connectSsoAction(SsoProvider $provider): Action
+    {
+        return Action::make('connectSso'.$provider->id)->label(__('sso.connect'))->icon('heroicon-o-link')
+            ->action(function () use ($provider): void {
+                $panel = Filament::getCurrentOrDefaultPanel();
+                $user = Filament::auth()->user();
+                abort_unless($user instanceof User && $user->canAccessPanel($panel), 403);
+
+                $this->redirect(URL::temporarySignedRoute('sso.link', now()->addMinute(), [
+                    'provider' => $provider,
+                    'panel' => $panel->getId(),
+                ]));
+            });
+    }
+
+    private function disconnectSsoAction(User $user, SsoIdentity $connection): Action
+    {
+        return Action::make('disconnectSso'.$connection->id)->label(__('sso.disconnect'))->icon('heroicon-o-link-slash')
+            ->color('danger')->requiresConfirmation()
+            ->disabled(fn (): bool => ! app(SsoAccounts::class)->canUnlink($user, $connection))
+            ->tooltip(fn (): ?string => app(SsoAccounts::class)->canUnlink($user, $connection) ? null : __('sso.errors.last_method'))
+            ->action(function () use ($connection): void {
+                $user = Filament::auth()->user();
+                abort_unless($user instanceof User && $user->canAccessPanel(Filament::getCurrentOrDefaultPanel()), 403);
+
+                try {
+                    app(SsoAccounts::class)->unlink($user, $connection->id);
+                    Notification::make()->success()->title(__('sso.disconnected'))->send();
+                } catch (SsoException $exception) {
+                    Notification::make()->danger()->title(__('sso.errors.'.$exception->reason))->send();
+                }
+            });
     }
 
     public function form(Schema $schema): Schema

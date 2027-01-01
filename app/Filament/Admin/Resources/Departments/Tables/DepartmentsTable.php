@@ -4,6 +4,7 @@ namespace App\Filament\Admin\Resources\Departments\Tables;
 
 use App\Actions\LinkedRecordDeleteActions;
 use App\Models\Department;
+use App\Models\SsoProvider;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
@@ -44,7 +45,7 @@ class DepartmentsTable
                 ->searchable()
                 ->toggleable()
                 ->label(__('general.idp_group'))
-                ->visible(config('app.identity_mode')),
+                ->visible(fn (): bool => SsoProvider::query()->where('legacy_key', SsoProvider::IDENTITY)->exists()),
         ];
     }
 

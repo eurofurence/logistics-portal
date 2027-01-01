@@ -4,6 +4,7 @@ namespace App\Filament\Admin\Resources\Users\Schemas;
 
 use App\Models\Department;
 use App\Models\Role;
+use App\Models\SsoProvider;
 use Filament\Forms\Components\Checkbox;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
@@ -39,6 +40,7 @@ class UserForm
                         ->label(__('general.notification_email')), // notification_email
                     TextInput::make('ex_id')
                         ->readOnly()
+                        ->dehydrated(false)
                         ->label(__('general.external_id')),
                     TextInput::make('discord_webhook')
                         ->label(__('general.discord_webhook'))
@@ -50,7 +52,7 @@ class UserForm
                     TextInput::make('ex_groups')
                         ->readOnly()
                         ->label(__('general.idp_groups'))
-                        ->visible(config('app.identity_mode')),
+                        ->visible(fn (): bool => SsoProvider::query()->where('legacy_key', SsoProvider::IDENTITY)->exists()),
                     TextInput::make('avatar')
                         ->readOnly()
                         ->label(__('general.profile_picture')),

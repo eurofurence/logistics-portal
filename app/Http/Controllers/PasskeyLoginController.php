@@ -46,7 +46,7 @@ class PasskeyLoginController extends AuthenticateUsingPasskeyController
             return $this->invalidPasskeyResponse();
         }
 
-        $request->session()->forget('passkeys.redirect');
+        $request->session()->forget(['passkeys.redirect', 'sso.pending']);
 
         if (MultiFactorChallenge::make()->hasEnabledProviders($user)) {
             $request->session()->put('passkeys.pending', [

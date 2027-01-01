@@ -40,6 +40,7 @@
         "mpdf/mpdf": "^8.2",
         "njxqlus/filament-lightbox": "^3.0",
         "njxqlus/filament-progressbar": "^2.0",
+        "onelogin/php-saml": "^4.7",
         "parfaitementweb/filament-country-field": "^2.0",
         "predis/predis": "^3.0",
         "pxlrbt/filament-spotlight": "^2.0",

@@ -1,14 +1,17 @@
 <?php
 
 use App\Filament\Pages\Auth\Login;
+use App\Models\Department;
+use App\Models\IdpRankSync;
+use App\Models\Role;
+use App\Models\SsoProvider;
 use App\Models\User;
 use App\Models\Whitelist;
 use App\Notifications\NewLoginWarning;
+use App\Services\OpenIdConnect;
+use Database\Seeders\SsoIdentitySeeder;
 use Filament\Facades\Filament;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Route;
-use Laravel\Socialite\Socialite;
-use Laravel\Socialite\Two\User as IdentityUser;
 use Livewire\Livewire;
 
 test('warns the account address after a successful password login', function () {
@@ -45,9 +48,6 @@ test('does not warn after a rejected password login', function () {
 
 test('checks for a new browser or IP only when an Identity login succeeds', function (bool $knownBrowser, bool $knownIp, bool $locked = false) {
     Notification::fake();
-    config(['app.identity_mode' => true]);
-    Route::middleware('web')->group(base_path('routes/web.php'));
-
     $browser = '00000000-0000-4000-8000-000000000001';
     $ip = '192.0.2.5';
     $user = User::factory()->create(['ex_id' => 'identity-user', 'locked' => $locked, 'failed_login_attempts' => $locked ? 4 : 2]);
@@ -56,17 +56,32 @@ test('checks for a new browser or IP only when an Identity login succeeds', func
         'known_login_ips' => $knownIp ? [hash_hmac('sha256', $ip, config('app.key'))] : null,
     ])->save();
     Whitelist::create(['email' => $user->email]);
-    Socialite::fake('identity', IdentityUser::fake([
+    $provider = SsoProvider::query()->where('legacy_key', SsoProvider::IDENTITY)->first()
+        ?? SsoProvider::factory()->create(['legacy_key' => SsoProvider::IDENTITY]);
+    $provider->update(['enabled' => true, 'configuration' => []]);
+    (new SsoIdentitySeeder)->importIdentityAccounts($provider);
+    $department = Department::withoutEvents(fn () => Department::factory()->create(['idp_group_id' => 'operations']));
+    $role = Role::factory()->create(['name' => 'identity-operations']);
+    IdpRankSync::create(['name' => 'Operations', 'idp_group' => 'operations', 'active' => true, 'local_role' => $role->id]);
+    $oidc = $this->mock(OpenIdConnect::class);
+    $oidc->shouldReceive('start')->once()->andReturnUsing(fn ($provider, string $state): array => [
+        'url' => 'https://example.test/login?state='.$state,
+        'metadata' => ['issuer' => 'https://example.test'],
+    ]);
+    $oidc->shouldReceive('complete')->once()->andReturn([
         'sub' => $user->ex_id,
         'name' => $user->name,
         'email' => $user->email,
         'email_verified' => true,
-        'groups' => [],
-    ]));
+        'groups' => ['operations'],
+    ]);
+
+    $start = $this->get('/app/oauth/identity')->assertRedirect();
+    parse_str(parse_url($start->headers->get('Location'), PHP_URL_QUERY), $callback);
 
     $response = $this->withServerVariables(['REMOTE_ADDR' => $ip, 'HTTP_USER_AGENT' => 'Test Browser'])
         ->withCookie('login_device', $browser)
-        ->get('/auth/callback');
+        ->get(route('auth.login.callback', $callback + ['code' => 'test-code']));
 
     if ($locked) {
         $response->assertForbidden();
@@ -82,7 +97,9 @@ test('checks for a new browser or IP only when an Identity login succeeds', func
     $user->refresh();
     expect($user->known_login_devices)->toBe([hash_hmac('sha256', $browser, config('app.key'))])
         ->and($user->known_login_ips)->toBe([hash_hmac('sha256', $ip, config('app.key'))])
-        ->and($user->failed_login_attempts)->toBe(0);
+        ->and($user->failed_login_attempts)->toBe(0)
+        ->and($user->hasRole($role))->toBeTrue()
+        ->and($user->departments->modelKeys())->toBe([$department->id]);
 
     if ($knownBrowser && $knownIp) {
         Notification::assertNothingSent();
