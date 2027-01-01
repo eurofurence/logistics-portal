@@ -8,6 +8,7 @@ use App\Listeners\RemovePushSubscriptionOnLogout;
 use App\Listeners\SendBillCreatedNotification;
 use App\Listeners\SendBillStatusChangedNotification;
 use App\Listeners\SendDatabaseNotificationPush;
+use App\Listeners\SendNewLoginWarning;
 use App\Listeners\UpdateLastLogin;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
@@ -29,6 +30,7 @@ class EventServiceProvider extends ServiceProvider
         Logout::class => [RemovePushSubscriptionOnLogout::class],
         Login::class => [
             UpdateLastLogin::class,
+            SendNewLoginWarning::class,
         ],
         Registered::class => [
             SendEmailVerificationNotification::class,

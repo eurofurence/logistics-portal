@@ -5,6 +5,7 @@ namespace App\Models;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Models\Permission as AppPermission;
 use App\Models\Role as AppRole;
+use App\Notifications\NewLoginWarning;
 use App\Settings\LoginSettings;
 use Database\Factories\UserFactory;
 use Filament\Auth\MultiFactor\App\Concerns\InteractsWithAppAuthentication;
@@ -50,6 +51,8 @@ use Spatie\Permission\Traits\HasRoles;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  * @property Carbon|null $last_login
+ * @property list<string>|null $known_login_devices
+ * @property list<string>|null $known_login_ips
  * @property bool $separated_rights
  * @property bool $separated_departments
  * @property Carbon|null $deleted_at
@@ -138,6 +141,8 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     protected $hidden = [
         'password',
         'remember_token',
+        'known_login_devices',
+        'known_login_ips',
     ];
 
     /**
@@ -149,6 +154,8 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
         'last_login' => 'datetime',
+        'known_login_devices' => 'array',
+        'known_login_ips' => 'array',
         'ex_groups' => 'array',
         'separated_rights' => 'bool',
         'separated_departments' => 'bool',
@@ -248,6 +255,10 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
 
     public function routeNotificationForMail($notification): string
     {
+        if ($notification instanceof NewLoginWarning) {
+            return $this->email;
+        }
+
         return $this->getNotificationEmailOrFallbackAttribute($notification);
     }
 
