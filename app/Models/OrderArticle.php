@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Jobs\CacheOrderArticleImage;
+use App\Settings\GeneralSettings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -188,6 +189,7 @@ class OrderArticle extends Model implements HasMedia
         });
 
         static::creating(function ($model) {
+            $model->currency ??= app(GeneralSettings::class)->system_currency;
             $user = static::getAuthUser();
 
             $model->added_by = $user->id;

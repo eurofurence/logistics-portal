@@ -81,31 +81,19 @@ class OrderArticleInfolist
                                     ->visible(fn (Model $record): bool => filled($record->article_number)),
                             ]),
                             TextEntry::make('price_net')
-                                ->money(fn (Model $record) => match ($record->currency) {
-                                    'EUR' => 'EUR',
-                                    'USD' => 'USD',
-                                    default => 'EUR',
-                                })
+                                ->money(fn (Model $record): string => $record->currency ?: 'EUR')
                                 ->label(__('general.price_net'))
                                 ->size(TextSize::Large)
                                 ->weight(FontWeight::Bold)
                                 ->color('primary'),
                             TextEntry::make('price_gross')
-                                ->money(fn (Model $record) => match ($record->currency) {
-                                    'EUR' => 'EUR',
-                                    'USD' => 'USD',
-                                    default => 'EUR',
-                                })
+                                ->money(fn (Model $record): string => $record->currency ?: 'EUR')
                                 ->label(__('general.price_gross')),
                             TextEntry::make('tax_rate')
                                 ->label(__('general.tax_rate'))
                                 ->suffix('%'),
                             TextEntry::make('returning_deposit')
-                                ->money(fn (Model $record) => match ($record->currency) {
-                                    'EUR' => 'EUR',
-                                    'USD' => 'USD',
-                                    default => 'EUR',
-                                })
+                                ->money(fn (Model $record): string => $record->currency ?: 'EUR')
                                 ->label(__('general.returning_deposit'))
                                 ->hint(__('general.additional').', '.__('general.gross'))
                                 ->visible(fn ($record) => $record->returning_deposit > 0),

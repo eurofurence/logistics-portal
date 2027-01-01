@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'features' => 'Features',
+    'bill_features' => 'Bills',
+    'system_currency' => 'System currency',
+    'system_currency_help' => 'Default for new bills, orders and prices. Existing amounts keep their currency.',
+    'foreign_currency_bills' => 'Allow foreign-currency bills and exchange rate lookup',
+    'foreign_currency_bills_help' => 'When disabled, new bills can only be submitted in the system currency.',
     'passkey_placeholder' => 'For example: laptop or smartphone',
     'add_passkey' => 'Add passkey',
     'empty_passkeys' => 'No passkeys set up yet',

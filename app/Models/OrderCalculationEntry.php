@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Settings\GeneralSettings;
 use Database\Factories\OrderCalculationEntryFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -14,6 +15,13 @@ class OrderCalculationEntry extends Model
     use HasFactory;
 
     protected $fillable = ['order_event_id', 'department_id', 'description', 'quantity', 'amount_net'];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $entry): void {
+            $entry->currency ??= app(GeneralSettings::class)->system_currency;
+        });
+    }
 
     protected function casts(): array
     {

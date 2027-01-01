@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'features' => 'Funktionen',
+    'bill_features' => 'Rechnungen',
+    'system_currency' => 'Systemwährung',
+    'system_currency_help' => 'Standard für neue Rechnungen, Bestellungen und Preise. Bestehende Beträge behalten ihre Währung.',
+    'foreign_currency_bills' => 'Fremdwährungsbelege und Wechselkursabruf erlauben',
+    'foreign_currency_bills_help' => 'Wenn deaktiviert, können neue Rechnungen nur in der Systemwährung eingereicht werden.',
     'passkey_placeholder' => 'Zum Beispiel: Laptop oder Smartphone',
     'add_passkey' => 'Passkey hinzufügen',
     'empty_passkeys' => 'Noch keine Passkeys eingerichtet',

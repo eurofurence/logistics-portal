@@ -321,7 +321,7 @@ class OrdersTable
                     ->state(fn (Model $record): ?float => $record instanceof OrderCalculationEntry ? (float) $record->amount_net : $record->price_net)
                     ->formatStateUsing(fn (float $state, Model $record): string => self::formatPrice(
                         $state,
-                        $record instanceof OrderCalculationEntry ? 'EUR' : $record->currency,
+                        $record->currency,
                     ))
                     ->toggleable(),
                 TextColumn::make('price_net')
@@ -329,7 +329,7 @@ class OrdersTable
                     ->state(fn (Model $record): ?float => $record instanceof OrderCalculationEntry ? $record->totalNet() : $record->price_net)
                     ->formatStateUsing(function (Model $record, float $state): string {
                         if ($record instanceof OrderCalculationEntry) {
-                            return self::formatPrice($state, 'EUR');
+                            return self::formatPrice($state, $record->currency);
                         }
 
                         $calculatedPrice = 0;
@@ -357,31 +357,13 @@ class OrdersTable
                             $calculatedPrice -= (float) $record->discount_net * (1 + ((float) $record->tax_rate / 100));
                         }
 
-                        $priceFormatted = number_format($calculatedPrice, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
+                        return self::formatPrice($calculatedPrice, $record->currency);
                     })
                     ->toggleable(true, true)
                     ->sortable(),
                 TextColumn::make('returning_deposit')
                     ->label(__('general.single').' ('.__('general.returning_deposit').')')
-                    ->formatStateUsing(function ($record) {
-                        $priceFormatted = number_format($record->returning_deposit, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
-                    })
+                    ->formatStateUsing(fn (Order $record): string => self::formatPrice($record->returning_deposit, $record->currency))
                     ->toggleable(true, true)
                     ->sortable(),
                 TextColumn::make('returning_deposit')
@@ -392,15 +374,7 @@ class OrdersTable
                             $calculatedPrice += (float) $record->returning_deposit * (float) $record->amount;
                         }
 
-                        $priceFormatted = number_format($calculatedPrice, 2, ',', '.');
-
-                        $symbol = match ($record->currency) {
-                            'EUR' => '€',
-                            'USD' => '$',
-                            default => '€',
-                        };
-
-                        return $priceFormatted.' '.$symbol;
+                        return self::formatPrice($calculatedPrice, $record->currency);
                     })
                     ->toggleable(true, true)
                     ->sortable(),
@@ -1444,7 +1418,12 @@ class OrdersTable
 
     private static function formatPrice(float $price, ?string $currency): string
     {
-        $symbol = $currency === 'USD' ? '$' : '€';
+        $currency = $currency ?: 'EUR';
+        $symbol = match ($currency) {
+            'EUR' => '€',
+            'USD' => '$',
+            default => $currency,
+        };
 
         return number_format($price, 2, ',', '.').' '.$symbol;
     }

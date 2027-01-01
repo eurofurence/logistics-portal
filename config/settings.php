@@ -1,5 +1,6 @@
 <?php
 
+use App\Settings\FeatureSettings;
 use App\Settings\GeneralSettings;
 use App\Settings\LoginSettings;
 use App\Settings\SecuritySettings;
@@ -18,6 +19,7 @@ return [
      * put them (manually) here.
      */
     'settings' => [
+        FeatureSettings::class,
         GeneralSettings::class,
         LoginSettings::class,
         SecuritySettings::class,

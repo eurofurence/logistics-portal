@@ -4,11 +4,13 @@ use App\Filament\App\Resources\Orders\Pages\ListOrders;
 use App\Filament\App\Resources\Orders\Widgets\OrderStats;
 use App\Models\Department;
 use App\Models\Order;
+use App\Models\OrderArticle;
 use App\Models\OrderCalculationEntry;
 use App\Models\OrderEvent;
 use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
+use App\Settings\GeneralSettings;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Livewire\Livewire;
@@ -127,6 +129,23 @@ test('the net total includes matching calculation entries once even without matc
     $filters['order_event_id']['invert'] = false;
     $filters['department_id']['invert'] = true;
     Livewire::test(OrderStats::class, ['tableFilters' => $filters])->assertSee('30.00€');
+});
+
+test('orders and calculation entries use the new default without mixing their amounts with historical currencies', function (): void {
+    $department = Department::factory()->create();
+    $event = OrderEvent::factory()->create();
+    $user = auth()->user();
+    $user->departmentMemberships()->create(['department_id' => $department->id, 'role_id' => calculationRole(true)->id]);
+    Order::factory()->create(['department_id' => $department->id, 'order_event_id' => $event->id, 'amount' => 1, 'price_net' => 50]);
+
+    GeneralSettings::fake(['system_currency' => 'CHF']);
+
+    $newOrder = Order::factory()->create(['department_id' => $department->id, 'order_event_id' => $event->id, 'amount' => 1, 'price_net' => 100]);
+    $entry = OrderCalculationEntry::factory()->for($department)->for($event, 'event')->create(['amount_net' => '12.50']);
+    $article = OrderArticle::factory()->create(['currency' => null]);
+
+    expect($newOrder->currency)->toBe('CHF')->and($entry->currency)->toBe('CHF')->and($article->currency)->toBe('CHF');
+    Livewire::withoutLazyLoading()->test(OrderStats::class)->assertSee('50.00€')->assertSee('112.50 CHF');
 });
 
 test('validates amounts and denies writes outside the writable departments or after rights are revoked', function () {

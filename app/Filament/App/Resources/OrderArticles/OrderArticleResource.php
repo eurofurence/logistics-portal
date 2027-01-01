@@ -59,7 +59,7 @@ class OrderArticleResource extends Resource
     public static function getGlobalSearchResultDetails(Model $record): array
     {
         return [
-            __('general.price') => $record->price_gross.'€',
+            __('general.price') => $record->price_gross.' '.$record->currency,
         ];
     }
 

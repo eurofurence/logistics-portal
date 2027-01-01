@@ -7,6 +7,7 @@ use App\Filament\App\Resources\Orders\Tables\OrdersTable;
 use App\Models\Department;
 use App\Models\OrderCalculationEntry;
 use App\Models\OrderEvent;
+use App\Settings\GeneralSettings;
 use Closure;
 use Filament\Actions\CreateAction;
 use Filament\Actions\DeleteAction;
@@ -113,7 +114,7 @@ class OrderCalculationActions
                 ->required(),
             TextInput::make('amount_net')
                 ->label(__('order-calculation-entries.amount_net'))
-                ->suffix('€')
+                ->suffix(fn (?OrderCalculationEntry $record): string => $record?->currency ?? app(GeneralSettings::class)->system_currency)
                 ->inputMode('decimal')
                 ->required()
                 ->rules(['numeric', 'decimal:0,2', 'between:-999999.99,999999.99'])

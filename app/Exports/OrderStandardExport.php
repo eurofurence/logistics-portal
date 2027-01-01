@@ -9,6 +9,13 @@ class OrderStandardExport extends ExportBase implements WithMultipleSheets
 {
     public function __construct(array $data, int $image_height = 92, int $image_width = 92, array $bool_columns = [])
     {
+        $columns = $data['columns'] ?? [];
+
+        if (array_intersect($columns, ['price_net', 'price_gross', 'discount_net', 'returning_deposit', 'delivery_costs']) !== []
+            && ! in_array('currency', $columns, true)) {
+            $data['columns'] = [...$columns, 'currency'];
+        }
+
         parent::__construct($data, $image_height, $image_width, $bool_columns);
 
         $order_collection = $this->data['records'];

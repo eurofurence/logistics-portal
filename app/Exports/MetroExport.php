@@ -27,7 +27,7 @@ class MetroExport implements FromCollection, ShouldAutoSize, WithDefaultStyles, 
 
     protected array $headings;
 
-    protected array $included_columns = ['id', 'name', 'amount', 'price_net', 'price_gross', 'status', 'user_note', 'comment', 'article_number', 'url'];
+    protected array $included_columns = ['id', 'name', 'amount', 'price_net', 'price_gross', 'currency', 'status', 'user_note', 'comment', 'article_number', 'url'];
 
     protected int $event_id;
 
@@ -40,6 +40,7 @@ class MetroExport implements FromCollection, ShouldAutoSize, WithDefaultStyles, 
             __('general.amount'),
             __('general.price_net'),
             __('general.price_gross'),
+            __('general.currency'),
             __('general.status'),
             __('general.user_note'),
             __('general.comment'),
