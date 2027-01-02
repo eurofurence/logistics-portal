@@ -322,6 +322,26 @@ test('admin saves translated rank descriptions and app availability', function (
     expect($rank->localizedDescription())->toBe('English description');
 });
 
+test('admin can add and remove permissions when editing a rank', function () {
+    ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
+    foreach (['access-adminpanel', 'view-any-Role', 'view-Role', 'update-Role'] as $permission) {
+        $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $removed = Permission::findOrCreate('view-Item', 'web');
+    $retained = Permission::findOrCreate('view-any-Item', 'web');
+    $added = Permission::findOrCreate('update-Item', 'web');
+    $rank->givePermissionTo($removed, $retained);
+
+    $page = Livewire::test(EditRole::class, ['record' => $rank->id]);
+    expect($page->get('data.permissions'))->toEqualCanonicalizing([(string) $removed->id, (string) $retained->id]);
+
+    $page->fillForm(['permissions' => [(string) $retained->id, (string) $added->id]])
+        ->call('save')->assertHasNoFormErrors();
+
+    expect($rank->fresh()->permissions->modelKeys())->toEqualCanonicalizing([$retained->id, $added->id]);
+});
+
 test('admin cannot forge rank metadata without its field permission', function (string $field, mixed $value) {
     ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
     foreach (['access-adminpanel', 'view-any-Role', 'view-Role', 'update-Role'] as $permission) {
@@ -364,6 +384,71 @@ test('admin can create a rank with descriptions and assignment permission', func
     expect($role->getTranslation('description', 'de'))->toBe('Beschreibung');
     Livewire::test(ListRoles::class)->assertCanSeeTableRecords([$role]);
 });
+
+test('duplicating a rank creates a named copy of its permissions and settings without its members', function (bool $canCopyMetadata) {
+    ['actor' => $actor, 'member' => $member, 'rank' => $rank] = departmentManagementScenario();
+    foreach (['access-adminpanel', 'create-Role', 'view-any-Role', 'view-Role'] as $permission) {
+        $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+    if ($canCopyMetadata) {
+        foreach (['update-role-description', 'update-role-app-assignability'] as $permission) {
+            $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+        }
+    }
+    $rank->update(['description' => ['de' => 'Beschreibung', 'en' => 'Description']]);
+    $rank->givePermissionTo(Permission::findOrCreate('view-department-members', 'web'));
+    $member->assignRole($rank);
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $roleCount = Role::query()->count();
+
+    $page = Livewire::test(ListRoles::class)->mountAction(TestAction::make('duplicate')->table($rank))
+        ->assertActionMounted(TestAction::make('duplicate')->table($rank));
+    $this->assertDatabaseCount('roles', $roleCount);
+
+    $page->fillForm(['name' => 'Copied member rank'])->callMountedAction()
+        ->assertHasNoActionErrors()->assertNotified();
+
+    $copy = Role::findByName('Copied member rank', 'web');
+    expect($copy->permissions->pluck('name')->all())->toBe(['view-department-members']);
+    expect($copy->getTranslations('description'))->toBe($canCopyMetadata ? ['de' => 'Beschreibung', 'en' => 'Description'] : []);
+    expect($copy->assignable_in_app)->toBe($canCopyMetadata);
+    expect($copy->users()->exists())->toBeFalse();
+    $this->assertDatabaseMissing('department_user', ['role_id' => $copy->id]);
+    expect($rank->fresh()->name)->toBe('Member rank');
+})->with(['with metadata permissions' => true, 'without metadata permissions' => false]);
+
+test('duplicating a rank requires an available name', function (string $name, string $rule) {
+    ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
+    foreach (['access-adminpanel', 'create-Role', 'view-any-Role', 'view-Role'] as $permission) {
+        $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $roleCount = Role::query()->count();
+
+    Livewire::test(ListRoles::class)->callAction(TestAction::make('duplicate')->table($rank), ['name' => $name])
+        ->assertHasActionErrors(['name' => $rule]);
+
+    $this->assertDatabaseCount('roles', $roleCount);
+})->with([
+    'blank name' => ['   ', 'required'],
+    'existing name' => ['Member rank', 'unique'],
+    'overlong name' => [str_repeat('a', 256), 'max'],
+]);
+
+test('the duplicate action requires rank creation and view permissions and excludes the master rank', function (array $permissions, bool $master) {
+    ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
+    foreach (['access-adminpanel', 'view-any-Role', ...$permissions] as $permission) {
+        $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $action = TestAction::make('duplicate')->table($master ? Role::findByName('Master', 'web') : $rank);
+
+    Livewire::test(ListRoles::class)->assertActionHidden($action)->mountAction($action)->assertActionNotMounted();
+})->with([
+    'missing create permission' => [['view-Role'], false],
+    'missing view permission' => [['create-Role'], false],
+    'protected master rank' => [['create-Role', 'view-Role'], true],
+]);
 
 test('ordinary admin rank edits preserve metadata without field permissions', function () {
     ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();

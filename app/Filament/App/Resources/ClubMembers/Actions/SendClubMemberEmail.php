@@ -2,10 +2,12 @@
 
 namespace App\Filament\App\Resources\ClubMembers\Actions;
 
+use App\Jobs\SendClubMemberMessage;
 use App\Mail\ClubMemberMessage;
 use App\Models\ClubMember;
 use App\Services\ClubMemberFiles;
 use Filament\Actions\Action;
+use Filament\Actions\BulkAction;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -14,8 +16,11 @@ use Filament\Notifications\Notification;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Livewire\Component;
 use Throwable;
@@ -34,9 +39,7 @@ class SendClubMemberEmail
             ->fillForm(fn (ClubMember $record): array => ['recipient' => $record->email, 'reply_email' => Auth::user()->email, 'attachments' => [], 'uploads' => []])
             ->schema([
                 TextInput::make('recipient')->label(__('members.recipient'))->email()->required()->maxLength(255),
-                TextInput::make('reply_email')->label(__('members.reply_email'))->email()->required()->maxLength(255)->prefixIcon('heroicon-o-arrow-uturn-left'),
-                TextInput::make('subject')->label(__('members.subject'))->required()->maxLength(255),
-                Textarea::make('body')->label(__('members.message'))->required()->maxLength(10000),
+                ...self::messageFields(),
                 Select::make('attachments')->label(__('members.attachments'))->multiple()
                     ->helperText(__('members.email_attachment_hint'))
                     ->options(fn (ClubMember $record): array => $record->media()->where('collection_name', ClubMember::FILE_COLLECTION)->get()
@@ -85,5 +88,74 @@ class SendClubMemberEmail
 
                 Notification::make()->success()->title(__('members.mail_sent'))->send();
             });
+    }
+
+    public static function makeBulk(): BulkAction
+    {
+        return BulkAction::make('sendBulkEmail')
+            ->label(__('members.send_bulk_email'))->icon('heroicon-o-envelope')
+            ->authorize(fn (): bool => Auth::user()->can('send-email-ClubMember'))
+            ->databaseTransaction(false)
+            ->chunkSelectedRecords()
+            ->deselectRecordsAfterCompletion()
+            ->modalDescription(__('members.bulk_email_description'))
+            ->modalSubmitActionLabel(__('members.send_email'))
+            ->modalSubmitAction(fn (Action $action): Action => $action->icon('heroicon-o-paper-airplane'))
+            ->modalCancelAction(fn (Action $action): Action => $action->icon('heroicon-o-x-mark'))
+            ->fillForm(fn (): array => ['reply_email' => Auth::user()->email])
+            ->schema(self::messageFields())
+            ->action(function (iterable $records, array $data): void {
+                $staff = Auth::user();
+                $skipped = 0;
+                $failed = 0;
+                $queued = 0;
+                $addresses = [];
+
+                foreach ($records as $member) {
+                    $email = trim($member->email ?? '');
+                    if (Gate::forUser($staff)->denies('sendEmail', $member)
+                        || Validator::make(['email' => $email], ['email' => ['required', 'email', 'max:255']])->fails()) {
+                        $skipped++;
+
+                        continue;
+                    }
+
+                    $emailKey = Str::lower($email);
+                    if (isset($addresses[$emailKey])) {
+                        continue;
+                    }
+                    $addresses[$emailKey] = true;
+
+                    try {
+                        Bus::dispatch(new SendClubMemberMessage($member->id, $staff->id, $email, $data['subject'], $data['body'], $data['reply_email']));
+                        $queued++;
+                    } catch (Throwable $exception) {
+                        report($exception);
+                        $failed++;
+                    }
+                }
+
+                $notification = Notification::make()->title($queued > 0
+                    ? trans_choice('members.bulk_email_queued', $queued)
+                    : __('members.bulk_email_none_queued'));
+
+                if ($skipped > 0 || $failed > 0 || $queued === 0) {
+                    $notification->warning()->body(__('members.bulk_email_incomplete', ['skipped' => $skipped, 'failed' => $failed]))->send();
+
+                    return;
+                }
+
+                $notification->success()->send();
+            });
+    }
+
+    /** @return list<TextInput|Textarea> */
+    private static function messageFields(): array
+    {
+        return [
+            TextInput::make('reply_email')->label(__('members.reply_email'))->email()->required()->maxLength(255)->prefixIcon('heroicon-o-arrow-uturn-left'),
+            TextInput::make('subject')->label(__('members.subject'))->required()->maxLength(255),
+            Textarea::make('body')->label(__('members.message'))->required()->maxLength(10000),
+        ];
     }
 }

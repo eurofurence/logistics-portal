@@ -98,7 +98,7 @@ return [
     'history' => 'Change history',
     'changed_at' => 'Date and time',
     'changed_by' => 'Changed by',
-    'changed_field' => 'Field',
+    'changed_field' => 'Field or event',
     'previous_value' => 'Previous value',
     'new_value' => 'New value',
     'deleted_staff' => 'Deleted staff account',

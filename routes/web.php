@@ -8,6 +8,7 @@ use App\Http\Controllers\ClubMemberSecurityController;
 use App\Http\Controllers\OrderArticleImageController;
 use App\Http\Controllers\PasskeyLoginController;
 use App\Http\Controllers\PasskeyOptionsController;
+use App\Http\Controllers\ProfileImageController;
 use App\Http\Controllers\PushSubscriptionController;
 use App\Http\Controllers\PwaManifestController;
 use App\Http\Controllers\SsoController;
@@ -29,6 +30,8 @@ Route::get('/pwa/manifest.json', PwaManifestController::class)->name('pwa.manife
 Route::get('/branding/logo', BrandLogoController::class)->name('branding.logo');
 Route::get('/branding/member-login-logo', [BrandLogoController::class, 'memberLogin'])
     ->withoutMiddleware([UserIsLocked::class, CheckWhitelist::class])->name('branding.member-login-logo');
+Route::get('/users/{user}/profile-image', ProfileImageController::class)
+    ->middleware('auth')->whereNumber('user')->name('users.profile-image');
 
 Route::prefix('members')->name('member-portal.')
     ->withoutMiddleware([UserIsLocked::class, CheckWhitelist::class])

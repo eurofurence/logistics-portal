@@ -18,8 +18,10 @@ use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Filament\Schemas\Components\Actions;
 use Firebase\JWT\JWT;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Livewire\Livewire;
@@ -468,8 +470,8 @@ test('a user can save and clear an HTTPS profile image that falls back when SSO 
         ->first(fn ($component): bool => $component instanceof Actions && str_ends_with($component->getKey() ?? '', 'picture-actions'));
     $action = TestAction::make('editProfilePicture')->schemaComponent(str($actions->getKey())->after('content.')->toString(), 'content');
 
-    $page->callAction($action, data: ['profile_image_url' => 'http://images.example.test/local.png'])
-        ->assertHasActionErrors(['profile_image_url']);
+    $page->mountAction($action)->fillForm(['profile_image_url' => 'http://images.example.test/local.png'])
+        ->callMountedAction()->assertHasActionErrors(['profile_image_url']);
     expect($user->fresh()->profile_image_url)->toBeNull();
 
     $page->setActionData(['profile_image_url' => $fallback])->callMountedAction()->assertHasNoActionErrors();
@@ -481,8 +483,85 @@ test('a user can save and clear an HTTPS profile image that falls back when SSO 
     app(SsoAccounts::class)->unlink($user, $connection->id);
     expect($user->fresh()->getFilamentAvatarUrl())->toBe($fallback);
 
-    $page->callAction($action, data: ['profile_image_url' => ''])->assertHasNoActionErrors();
+    $page->mountAction($action)->fillForm(['profile_image_url' => ''])
+        ->callMountedAction()->assertHasNoActionErrors();
     expect($user->fresh()->getFilamentAvatarUrl())->toBeNull();
+});
+
+test('a user can upload, replace and remove a profile image', function (): void {
+    config(['filesystems.default' => 'local']);
+    $disk = Storage::fake('local');
+    $user = User::factory()->create();
+    $fallback = 'https://images.example.test/local.png';
+    $user->forceFill(['profile_image_url' => $fallback])->save();
+    $this->actingAs($user);
+
+    $page = Livewire::test(EditProfile::class);
+    $actions = collect($page->instance()->getSchema('content')->getFlatComponents())
+        ->first(fn ($component): bool => $component instanceof Actions && str_ends_with($component->getKey() ?? '', 'picture-actions'));
+    $action = TestAction::make('editProfilePicture')->schemaComponent(str($actions->getKey())->after('content.')->toString(), 'content');
+
+    $page->mountAction($action)->fillForm(['profile_image_path' => UploadedFile::fake()->image('avatar.png')])
+        ->callMountedAction()->assertHasNoActionErrors();
+
+    $user->refresh();
+    $firstPath = $user->profile_image_path;
+    $url = $user->getFilamentAvatarUrl();
+    $disk->assertExists($firstPath);
+    expect($url)->toStartWith(route('users.profile-image', $user));
+    $this->get($url)->assertOk()->assertHeader('Content-Type', 'image/png');
+
+    $provider = SsoProvider::factory()->create(['enabled' => true]);
+    $providerImage = 'https://images.example.test/provider.png';
+    $connection = SsoIdentity::factory()->for($user)->for($provider, 'provider')
+        ->create(['profile' => ['avatar' => $providerImage]]);
+    expect($user->fresh()->getFilamentAvatarUrl())->toBe($providerImage);
+    $connection->delete();
+
+    $page->mountAction($action)->set('mountedActions.0.data.profile_image_path', [])
+        ->set('mountedActions.0.data.profile_image_path.replacement', UploadedFile::fake()->image('new.jpg'))
+        ->callMountedAction()->assertHasNoActionErrors();
+    $user->refresh();
+    $secondPath = $user->profile_image_path;
+    $disk->assertMissing($firstPath)->assertExists($secondPath);
+    $replacementUrl = $user->getFilamentAvatarUrl();
+    expect($replacementUrl)->not->toBe($url);
+    $this->get($replacementUrl)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+
+    $page->mountAction($action)->fillForm(['profile_image_path' => []])
+        ->callMountedAction()->assertHasNoActionErrors();
+    $disk->assertMissing($secondPath);
+    expect($user->fresh()->getFilamentAvatarUrl())->toBe($fallback);
+    $this->getJson($url)->assertNotFound();
+});
+
+test('profile images reject invalid uploads and access by other users without permission', function (): void {
+    config(['filesystems.default' => 'local']);
+    $disk = Storage::fake('local');
+    $owner = User::factory()->create();
+    $path = 'profile-images/'.$owner->id.'/avatar.png';
+    $disk->put($path, UploadedFile::fake()->image('avatar.png')->get());
+    $owner->forceFill(['profile_image_path' => $path])->save();
+    $url = route('users.profile-image', $owner);
+    $this->get($url)->assertRedirect();
+
+    $user = User::factory()->create();
+    $this->actingAs($user)->get($url)->assertForbidden();
+
+    $page = Livewire::test(EditProfile::class);
+    $actions = collect($page->instance()->getSchema('content')->getFlatComponents())
+        ->first(fn ($component): bool => $component instanceof Actions && str_ends_with($component->getKey() ?? '', 'picture-actions'));
+    $action = TestAction::make('editProfilePicture')->schemaComponent(str($actions->getKey())->after('content.')->toString(), 'content');
+
+    $page->mountAction($action)->fillForm(['profile_image_path' => UploadedFile::fake()->create('avatar.pdf', 10, 'application/pdf')])
+        ->callMountedAction()->assertHasActionErrors(['profile_image_path']);
+    $page->set('mountedActions.0.data.profile_image_path', [])
+        ->set('mountedActions.0.data.profile_image_path.oversized', UploadedFile::fake()->image('oversized.png')->size(2049))
+        ->callMountedAction()->assertHasActionErrors(['profile_image_path']);
+    $page->set('mountedActions.0.data.profile_image_path', ['existing' => $path])
+        ->callMountedAction()->assertHasActionErrors(['profile_image_path']);
+    expect($user->fresh()->profile_image_path)->toBeNull();
+    $disk->assertExists($path);
 });
 
 test('SAML accepts a signed assertion bound to the browser and its request', function (bool $matchRequest): void {

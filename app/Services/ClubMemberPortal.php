@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
+use App\Models\ClubMemberChange;
 use App\Models\ClubMemberToken;
 use App\Models\User;
 use App\Settings\GeneralSettings;
@@ -71,19 +72,30 @@ class ClubMemberPortal
                 try {
                     Mail::to($member->email)->locale(app(GeneralSettings::class)->default_locale)
                         ->send(new ClubMemberPortalLink('access', route('member-portal.login'), $member->sona_name));
-
-                    return true;
                 } catch (Throwable $exception) {
                     Log::warning('Club member access email delivery failed', ['exception' => $exception::class]);
 
                     return false;
                 }
+
+                ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_SENT, $actor);
+
+                return true;
             }
 
-            $account ??= $member->portalAccount()->create(['login_id' => (string) Str::uuid()]);
+            if ($account === null) {
+                $account = $member->portalAccount()->create(['login_id' => (string) Str::uuid()]);
+                ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCOUNT_CREATED, $actor);
+            }
             [$token, $secret] = $this->issue($member, $account, ClubMemberToken::ACTIVATION, $member->email, 48 * 60);
 
-            return $this->send($token, $secret, $member->sona_name);
+            if (! $this->send($token, $secret, $member->sona_name)) {
+                return false;
+            }
+
+            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACTIVATION_SENT, $actor);
+
+            return true;
         });
     }
 
@@ -108,6 +120,8 @@ class ClubMemberPortal
             if (! $this->send($token, $secret, $member->sona_name)) {
                 throw ValidationException::withMessages(['invitation' => __('members.mail_failed')]);
             }
+
+            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_RESET, $actor);
         });
     }
 
@@ -164,11 +178,19 @@ class ClubMemberPortal
     public function setPassword(string $purpose, #[SensitiveParameter] string $secret, #[SensitiveParameter] string $password): ClubMemberAccount
     {
         return $this->redeem($purpose, $secret, function (ClubMember $member, ClubMemberAccount $account) use ($purpose, $password): ClubMemberAccount {
-            if (($purpose === ClubMemberToken::ACTIVATION) !== ($account->password === null)) {
+            $activating = $purpose === ClubMemberToken::ACTIVATION;
+
+            if ($activating !== ($account->password === null)) {
                 $this->invalidToken();
             }
 
-            return $this->storePassword($account, $password);
+            $this->storePassword($account, $password);
+
+            if ($activating) {
+                ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACTIVATED);
+            }
+
+            return $account;
         });
     }
 

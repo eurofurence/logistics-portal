@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
+use App\Models\ClubMemberChange;
 use App\Models\User;
 use App\Settings\GeneralSettings;
+use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -23,16 +25,22 @@ use Throwable;
 
 class ClubMemberRegistration
 {
-    /** @return list<string> */
-    public function pendingInvitationEmails(User $actor): array
+    private const int INVITATION_LIFETIME_HOURS = 48;
+
+    /** @return list<array{email: string, sent_at: CarbonImmutable, version: string}> */
+    public function pendingInvitations(User $actor): array
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
 
         return $this->activeInvitations()
             ->orderByDesc('expires_at')
             ->orderBy('email_digest')
-            ->pluck('email')
-            ->map(fn (string $email): string => Crypt::decryptString($email))
+            ->get(['email', 'expires_at'])
+            ->map(fn (\stdClass $invitation): array => [
+                'email' => Crypt::decryptString($invitation->email),
+                'sent_at' => CarbonImmutable::parse($invitation->expires_at)->subHours(self::INVITATION_LIFETIME_HOURS),
+                'version' => hash('sha256', $invitation->email),
+            ])
             ->all();
     }
 
@@ -40,7 +48,7 @@ class ClubMemberRegistration
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
 
-        $emailDigest = hash_hmac('sha256', Str::lower($email), config('app.key'));
+        $emailDigest = $this->emailDigest($email);
         $secret = Str::random(64);
 
         DB::transaction(function () use ($email, $emailDigest, $secret): void {
@@ -48,13 +56,34 @@ class ClubMemberRegistration
                 'email_digest' => $emailDigest,
                 'email' => Crypt::encryptString($email),
                 'digest' => hash('sha256', $secret),
-                'expires_at' => now()->addHours(48),
+                'expires_at' => now()->addHours(self::INVITATION_LIFETIME_HOURS),
             ]], ['email_digest'], ['email', 'digest', 'expires_at']);
 
             if (! $this->send($email, new ClubMemberPortalLink('registration', route('member-portal.registration').'#token='.$secret, null))) {
                 throw ValidationException::withMessages(['email' => __('members.mail_failed')]);
             }
         });
+    }
+
+    public function revokeInvitation(string $email, string $version, User $actor): bool
+    {
+        Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
+
+        return DB::transaction(function () use ($email, $version): bool {
+            $query = $this->activeInvitations()->where('email_digest', $this->emailDigest($email));
+            $invitation = (clone $query)->lockForUpdate()->first(['email']);
+
+            if ($invitation === null || hash('sha256', $invitation->email) !== $version) {
+                return false;
+            }
+
+            return $query->delete() === 1;
+        });
+    }
+
+    private function emailDigest(string $email): string
+    {
+        return hash_hmac('sha256', Str::lower($email), config('app.key'));
     }
 
     public function checkInvitation(#[SensitiveParameter] string $secret): void
@@ -102,6 +131,7 @@ class ClubMemberRegistration
                         'joined_at' => ApplicationTime::now()->toDateString(),
                     ]);
                     $member->portalAccount()->create(['login_id' => (string) Str::uuid(), 'password' => Hash::make($password)]);
+                    ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_REGISTERED);
                     $invitations->delete();
 
                     return $member;

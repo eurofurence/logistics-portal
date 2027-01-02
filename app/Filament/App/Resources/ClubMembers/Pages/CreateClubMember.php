@@ -3,12 +3,20 @@
 namespace App\Filament\App\Resources\ClubMembers\Pages;
 
 use App\Filament\App\Resources\ClubMembers\ClubMemberResource;
+use App\Models\ClubMemberChange;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateClubMember extends CreateRecord
 {
     protected static string $resource = ClubMemberResource::class;
+
+    protected ?bool $hasDatabaseTransactions = true;
+
+    protected function afterCreate(): void
+    {
+        ClubMemberChange::recordEvent($this->getRecord(), ClubMemberChange::MEMBER_CREATED, auth()->user());
+    }
 
     protected function getRedirectUrl(): string
     {

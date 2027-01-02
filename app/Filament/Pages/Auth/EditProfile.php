@@ -13,6 +13,7 @@ use Closure;
 use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\CheckboxList;
+use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\TextInput;
 use Filament\Infolists\Components\ImageEntry;
 use Filament\Infolists\Components\TextEntry;
@@ -24,7 +25,12 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Tabs;
 use Filament\Schemas\Components\Tabs\Tab;
 use Filament\Schemas\Schema;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
+use RuntimeException;
+use Throwable;
 
 class EditProfile extends \Filament\Auth\Pages\EditProfile
 {
@@ -86,8 +92,29 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
                     ->extraImgAttributes(['referrerpolicy' => 'no-referrer']),
                 Actions::make([
                     Action::make('editProfilePicture')->label(__('sso.edit_profile_image'))->icon('heroicon-o-pencil-square')
-                        ->fillForm(fn (): array => ['profile_image_url' => $this->getUser()->profile_image_url])
+                        ->fillForm(fn (): array => [
+                            'profile_image_path' => $this->getUser()->profile_image_path,
+                            'profile_image_url' => $this->getUser()->profile_image_url,
+                        ])
                         ->schema([
+                            FileUpload::make('profile_image_path')->label(__('sso.profile_image_file'))
+                                ->helperText(__('sso.profile_image_file_help'))
+                                ->disk(fn (): string => config('filesystems.default'))->storeFiles(false)
+                                ->image()->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp'])->maxSize(2048)->maxFiles(1)
+                                ->preventFilePathTampering(allowFilePathUsing: fn (string $file): bool => $file === $this->getUser()->profile_image_path)
+                                ->getUploadedFileUsing(function (FileUpload $component, string $file): ?array {
+                                    $user = $this->getUser();
+                                    if ($file !== $user->profile_image_path) {
+                                        return null;
+                                    }
+
+                                    $uploadedFile = $component->getUploadedFile($file, null);
+                                    if ($uploadedFile !== null) {
+                                        $uploadedFile['url'] = $user->getUploadedProfileImageUrl();
+                                    }
+
+                                    return $uploadedFile;
+                                }),
                             TextInput::make('profile_image_url')->label(__('sso.profile_image_url'))->url()->nullable()
                                 ->maxLength(ProfileImageUrl::MAX_LENGTH)->helperText(__('sso.profile_image_clear'))
                                 ->rules([fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
@@ -96,12 +123,56 @@ class EditProfile extends \Filament\Auth\Pages\EditProfile
                                     }
                                 }]),
                         ])
-                        ->action(function (array $data): void {
-                            $this->getUser()->forceFill(['profile_image_url' => ProfileImageUrl::normalize($data['profile_image_url'] ?? null)])->save();
-                            Notification::make()->success()->title(__('sso.profile_image_saved'))->send();
+                        ->action(function (Action $action, array $data): void {
+                            $this->saveProfilePicture($action, $data);
                         }),
                 ])->key('picture-actions'),
             ]);
+    }
+
+    /** @param array{profile_image_path?: TemporaryUploadedFile|string|null, profile_image_url?: string|null} $data */
+    private function saveProfilePicture(Action $action, array $data): void
+    {
+        $user = $this->getUser();
+        $image = $data['profile_image_path'] ?? null;
+        $disk = Storage::disk();
+        $newPath = null;
+
+        try {
+            if ($image instanceof TemporaryUploadedFile) {
+                $newPath = 'profile-images/'.$user->getKey().'/'.$image->hashName();
+                if (! $disk->put($newPath, $image->readStream(), 'private')) {
+                    throw new RuntimeException('Unable to store the profile image.');
+                }
+            }
+
+            $replacedPath = DB::transaction(function () use ($user, $image, $newPath, $data): ?string {
+                $record = User::query()->lockForUpdate()->findOrFail($user->getKey());
+                $previousPath = $record->profile_image_path;
+                $path = is_string($image) ? $previousPath : $newPath;
+                $record->forceFill([
+                    'profile_image_path' => $path,
+                    'profile_image_url' => ProfileImageUrl::normalize($data['profile_image_url'] ?? null),
+                ])->saveOrFail();
+
+                return $previousPath !== $path ? $previousPath : null;
+            });
+        } catch (Throwable $exception) {
+            if ($newPath !== null) {
+                $disk->delete($newPath);
+            }
+
+            report($exception);
+            Notification::make()->danger()->title(__('sso.profile_image_save_failed'))->send();
+            $action->halt();
+        }
+
+        if ($replacedPath !== null) {
+            $disk->delete($replacedPath);
+        }
+
+        $user->refresh();
+        Notification::make()->success()->title(__('sso.profile_image_saved'))->send();
     }
 
     private function ssoConnections(): array

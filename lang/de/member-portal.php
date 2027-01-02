@@ -99,7 +99,7 @@ return [
     'history' => 'Bearbeitungshistorie',
     'changed_at' => 'Zeitpunkt',
     'changed_by' => 'Bearbeitet von',
-    'changed_field' => 'Feld',
+    'changed_field' => 'Feld oder Ereignis',
     'previous_value' => 'Alter Wert',
     'new_value' => 'Neuer Wert',
     'deleted_staff' => 'Gelöschtes Verwaltungskonto',

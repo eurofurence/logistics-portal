@@ -5,8 +5,11 @@ use App\Filament\App\Resources\ClubMembers\Pages\CreateClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
 use App\Filament\App\Resources\ClubMembers\Pages\ViewClubMember;
+use App\Jobs\SendClubMemberMessage;
 use App\Mail\ClubMemberMessage;
 use App\Models\ClubMember;
+use App\Models\ClubMemberAccount;
+use App\Models\ClubMemberChange;
 use App\Models\Permission;
 use App\Models\User;
 use App\Services\ClubMemberFiles;
@@ -20,6 +23,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -73,7 +77,8 @@ test('validates required member fields', function (string $field) {
 })->with(['sona_name', 'email']);
 
 test('creates a member with only sona name and email', function () {
-    $this->actingAs(clubMemberUser());
+    $staff = clubMemberUser();
+    $this->actingAs($staff);
 
     Livewire::test(CreateClubMember::class)
         ->fillForm(['sona_name' => 'Silver Fox', 'email' => 'ada@example.com'])
@@ -87,6 +92,10 @@ test('creates a member with only sona name and email', function () {
     expect($member->first_name)->toBeNull();
     expect($member->birth_date)->toBeNull();
     expect($member->joined_at)->toBeNull();
+    $entry = $member->changes()->sole();
+    expect($entry->field)->toBe(ClubMemberChange::MEMBER_CREATED)
+        ->and($entry->staff_id)->toBe($staff->id)
+        ->and($entry->changed_by_member)->toBeFalse();
 });
 
 test('searches and sorts encrypted members and finds them in global search', function () {
@@ -139,6 +148,126 @@ test('updates member data and renders escaped comments on the detail page', func
     expect($member->fresh()->phone)->toBe('+49 123456');
     Livewire::test(ViewClubMember::class, ['record' => $member->id])->assertSee('&lt;script&gt;', escape: false)->assertDontSee('<script>alert(1)</script>', escape: false);
 });
+
+test('bulk joining date updates selected members and records each change in their history', function () {
+    $staff = clubMemberUser();
+    $this->actingAs($staff);
+    $this->travelTo(now()->setDate(2026, 10, 6)->setTime(12, 0));
+    $first = ClubMember::factory()->create();
+    $second = ClubMember::factory()->create(['joined_at' => null]);
+    $unselected = ClubMember::factory()->create();
+    $account = ClubMemberAccount::factory()->for($first, 'member')->create();
+    $version = $account->refresh()->session_version;
+
+    Livewire::test(ListClubMembers::class)
+        ->selectTableRecords([$first, $second])
+        ->callAction(TestAction::make('setJoiningDate')->table()->bulk(), ['joined_at' => '2026-10-07'])
+        ->assertHasNoActionErrors()->assertNotified();
+
+    expect($first->refresh()->joined_at->toDateString())->toBe('2026-10-07')
+        ->and($first->membershipStatus())->toBe('planned')
+        ->and($second->refresh()->joined_at->toDateString())->toBe('2026-10-07')
+        ->and($unselected->refresh()->joined_at->toDateString())->toBe('2020-01-01')
+        ->and($account->refresh()->session_version)->toBe($version + 1);
+
+    foreach ([$first, $second] as $member) {
+        $entry = $member->changes()->sole();
+        expect($entry->field)->toBe('joined_at')
+            ->and($entry->new_value)->toBe('2026-10-07')
+            ->and($entry->staff_id)->toBe($staff->id);
+    }
+});
+
+test('bulk joining date rejects dates outside any selected membership without saving partial changes', function (array $attributes, string $date, string $message) {
+    $this->actingAs(clubMemberUser());
+    $first = ClubMember::factory()->create();
+    $second = ClubMember::factory()->create($attributes);
+
+    Livewire::test(ListClubMembers::class)
+        ->selectTableRecords([$first, $second])
+        ->callAction(TestAction::make('setJoiningDate')->table()->bulk(), ['joined_at' => $date])
+        ->assertHasActionErrors(['joined_at' => __($message, ['member' => $second->sona_name])]);
+
+    expect($first->refresh()->joined_at->toDateString())->toBe('2020-01-01')
+        ->and($second->refresh()->joined_at->toDateString())->toBe('2020-01-01');
+    $this->assertDatabaseCount('club_member_changes', 0);
+})->with([
+    'before birth' => [['birth_date' => '2010-01-01'], '2000-01-01', 'members.bulk_joining_date_before_birth'],
+    'after departure' => [['left_at' => '2020-12-31'], '2021-01-01', 'members.bulk_joining_date_after_leaving'],
+]);
+
+test('bulk joining date is unavailable without member update permission', function () {
+    $this->actingAs(clubMemberUser(['view-any', 'view']));
+    $member = ClubMember::factory()->create();
+    $action = TestAction::make('setJoiningDate')->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)
+        ->selectTableRecords([$member])
+        ->assertActionHidden($action)->mountAction($action)->assertActionNotMounted();
+
+    expect($member->refresh()->joined_at->toDateString())->toBe('2020-01-01');
+});
+
+test('bulk email queues a private message per distinct selected address and skips invalid addresses', function () {
+    Queue::fake([SendClubMemberMessage::class]);
+    Mail::fake();
+    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $this->actingAs($staff);
+    $first = ClubMember::factory()->create(['email' => 'first@example.com']);
+    $second = ClubMember::factory()->create(['email' => 'second@example.com']);
+    $duplicate = ClubMember::factory()->create(['email' => 'first@example.com']);
+    $invalid = ClubMember::factory()->create(['email' => 'invalid']);
+    ClubMember::factory()->create(['email' => 'unselected@example.com']);
+    $action = TestAction::make('sendBulkEmail')->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)
+        ->selectTableRecords([$first, $second, $duplicate, $invalid])
+        ->mountAction($action)->assertSchemaStateSet(['reply_email' => $staff->email])
+        ->fillForm(['reply_email' => 'office@example.com', 'subject' => 'Club news', 'body' => 'Hello everyone'])
+        ->callMountedAction()->assertHasNoActionErrors()
+        ->assertNotified(Notification::make()->warning()->title(trans_choice('members.bulk_email_queued', 2))
+            ->body(__('members.bulk_email_incomplete', ['skipped' => 1, 'failed' => 0])));
+
+    Queue::assertPushed(SendClubMemberMessage::class, 2);
+    Mail::assertNothingSent();
+    Queue::pushed(SendClubMemberMessage::class)->each(fn (SendClubMemberMessage $job) => $job->handle());
+
+    Mail::assertSentCount(2);
+    foreach (['first@example.com', 'second@example.com'] as $recipient) {
+        Mail::assertSent(ClubMemberMessage::class, fn (ClubMemberMessage $mail): bool => $mail->hasTo($recipient)
+            && count($mail->to) === 1 && $mail->cc === [] && $mail->bcc === []
+            && $mail->hasReplyTo('office@example.com') && $mail->hasSubject('Club news') && $mail->messageBody === 'Hello everyone');
+    }
+});
+
+test('bulk email is unavailable without member email permission', function () {
+    Queue::fake([SendClubMemberMessage::class]);
+    $this->actingAs(clubMemberUser(['view-any', 'view', 'update']));
+    $member = ClubMember::factory()->create();
+    $action = TestAction::make('sendBulkEmail')->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)->selectTableRecords([$member])
+        ->assertActionHidden($action)->mountAction($action)->assertActionNotMounted();
+
+    Queue::assertNotPushed(SendClubMemberMessage::class);
+});
+
+test('a queued member email is skipped if permissions or the recipient address have changed', function (string $change) {
+    Mail::fake();
+    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $member = ClubMember::factory()->create(['email' => 'original@example.com']);
+    $job = new SendClubMemberMessage($member->id, $staff->id, $member->email, 'Club news', 'Hello', $staff->email);
+
+    if ($change === 'address') {
+        $member->update(['email' => 'updated@example.com']);
+    } else {
+        $staff->revokePermissionTo('send-email-ClubMember');
+    }
+
+    $job->handle();
+
+    Mail::assertNothingSent();
+})->with(['address', 'permission']);
 
 test('matches status filters to membership boundaries', function (string $joined, ?string $left, string $expected) {
     $this->actingAs(clubMemberUser());

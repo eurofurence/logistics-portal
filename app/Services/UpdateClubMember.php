@@ -21,22 +21,54 @@ class UpdateClubMember
         DB::transaction(function () use ($record, $data, $actor): void {
             $member = ClubMember::query()->lockForUpdate()->findOrFail($record->id);
             Gate::forUser($actor)->authorize('update', $member);
-            $changed = $this->save($member, $data, $actor);
-
-            if (in_array('email', $changed, true)) {
-                $member->portalAccount?->tokens()->delete();
-            }
-
-            if (array_intersect(['joined_at', 'left_at'], $changed)) {
-                $member->portalAccount()->increment('session_version');
-
-                if (! $member->canUsePortal()) {
-                    $member->portalAccount?->tokens()->delete();
-                }
-            }
+            $this->saveFromStaff($member, $data, $actor);
         });
 
         return $record->refresh();
+    }
+
+    /** @param list<int> $memberIds */
+    public function setJoiningDateForStaff(array $memberIds, string $joiningDate, User $actor): void
+    {
+        DB::transaction(function () use ($memberIds, $joiningDate, $actor): void {
+            $members = ClubMember::query()->orderBy('id')->lockForUpdate()->findOrFail($memberIds);
+
+            foreach ($members as $member) {
+                Gate::forUser($actor)->authorize('update', $member);
+
+                if ($member->birth_date !== null && $joiningDate < $member->birth_date->toDateString()) {
+                    throw ValidationException::withMessages([
+                        'joined_at' => __('members.bulk_joining_date_before_birth', ['member' => $member->sona_name]),
+                    ]);
+                }
+
+                if ($member->left_at !== null && $joiningDate > $member->left_at->toDateString()) {
+                    throw ValidationException::withMessages([
+                        'joined_at' => __('members.bulk_joining_date_after_leaving', ['member' => $member->sona_name]),
+                    ]);
+                }
+
+                $this->saveFromStaff($member, ['joined_at' => $joiningDate], $actor);
+            }
+        });
+    }
+
+    /** @param array<string, string|null> $data */
+    private function saveFromStaff(ClubMember $member, array $data, User $actor): void
+    {
+        $changed = $this->save($member, $data, $actor);
+
+        if (in_array('email', $changed, true)) {
+            $member->portalAccount?->tokens()->delete();
+        }
+
+        if (array_intersect(['joined_at', 'left_at'], $changed)) {
+            $member->portalAccount()->increment('session_version');
+
+            if (! $member->canUsePortal()) {
+                $member->portalAccount?->tokens()->delete();
+            }
+        }
     }
 
     /** @param array<string, string|null> $data */
