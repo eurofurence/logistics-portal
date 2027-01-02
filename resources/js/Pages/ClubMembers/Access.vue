@@ -179,7 +179,7 @@ async function signInWithPasskey() {
                 <button class="portal-button w-full" type="submit" :disabled="form.processing || passkeyBusy">{{ mode.submit }}</button>
             </form>
             <div v-if="props.mode === 'login' && supportsPasskeys" class="mt-4">
-                <button type="button" class="portal-link text-sm" :disabled="passkeyBusy || form.processing" @click="signInWithPasskey">
+                <button type="button" class="portal-link text-sm enabled:cursor-pointer" :disabled="passkeyBusy || form.processing" @click="signInWithPasskey">
                     {{ ui.security.sign_in_passkey }}
                 </button>
                 <p v-if="passkeyError" role="alert" class="mt-2 text-sm text-red-700 dark:text-red-300">{{ passkeyError }}</p>

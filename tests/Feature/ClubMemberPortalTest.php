@@ -185,6 +185,9 @@ test('members confirm authenticator setup and can sign in using a single-use rec
     $credentials = ['login_id' => $account->member->sona_name, 'password' => 'member-password-test'];
     $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.profile'));
 
+    $this->postJson(route('member-portal.security.authenticator.setup'))
+        ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+
     $setup = $this->postJson(route('member-portal.security.authenticator.setup'), ['current_password' => 'member-password-test'])
         ->assertOk()->assertHeader('Cache-Control', 'no-store, private')->json();
     expect($setup['qr'])->toStartWith('data:image/');
@@ -202,6 +205,9 @@ test('members confirm authenticator setup and can sign in using a single-use rec
     $this->get(route('member-portal.profile'))->assertRedirect(route('member-portal.login'));
     $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertRedirect(route('member-portal.profile'));
     $this->assertAuthenticatedAs($account, ClubMemberAccount::GUARD);
+    $this->deleteJson(route('member-portal.security.authenticator.disable'), ['current_password' => 'member-password-test'])
+        ->assertUnprocessable()->assertJsonValidationErrors('code');
+
     $this->post(route('member-portal.logout'));
     $this->post(route('member-portal.authenticate'), $credentials)->assertRedirect(route('member-portal.challenge'));
     $this->post(route('member-portal.challenge.verify'), ['code' => $codes[0]])->assertSessionHasErrors('code');
@@ -249,6 +255,9 @@ test('passkey setup requires the current password and removal is limited to the 
         ->assertUnprocessable()->assertJsonValidationErrors('credential');
     $this->deleteJson(route('member-portal.security.passkeys.destroy', $otherPasskey), ['current_password' => 'member-password-test'])
         ->assertNotFound();
+    $this->deleteJson(route('member-portal.security.passkeys.destroy', $ownPasskey))
+        ->assertUnprocessable()->assertJsonValidationErrors('current_password');
+    $this->assertModelExists($ownPasskey);
     $this->deleteJson(route('member-portal.security.passkeys.destroy', $ownPasskey), ['current_password' => 'member-password-test'])
         ->assertOk();
     $this->assertModelMissing($ownPasskey);

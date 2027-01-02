@@ -46,6 +46,8 @@ return [
         'security' => [
             'title' => 'Sign-in security',
             'confirm_changes' => 'Confirm security changes',
+            'confirm_password_hint' => 'Enter your current password above to continue.',
+            'confirm_code_hint' => 'Enter an authenticator or recovery code above to continue.',
             'code' => 'Authenticator or recovery code',
             'sign_in_passkey' => 'Sign in with a passkey',
             'passkey_error' => 'Passkey sign-in failed.',
