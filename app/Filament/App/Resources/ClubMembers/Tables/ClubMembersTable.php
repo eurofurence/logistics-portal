@@ -25,6 +25,7 @@ use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Parfaitementweb\FilamentCountryField\Forms\Components\Country;
 
@@ -75,6 +76,7 @@ class ClubMembersTable
         ];
 
         return $table
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('portalAccount'))
             ->columns($columns)
             ->filters($filters)
             ->filtersFormColumns(['md' => 2, 'lg' => 3])
@@ -87,10 +89,12 @@ class ClubMembersTable
             ->checkIfRecordIsSelectableUsing(fn (ClubMember $record): bool => ! $record->trashed())
             ->toolbarActions([
                 SendClubMemberEmail::makeBulk(),
+                SendClubMemberInvitation::makeBulk(),
+                SendClubMemberInvitation::makeBulkReset(),
                 BulkAction::make('setJoiningDate')
                     ->label(__('members.bulk_set_joining_date'))
                     ->icon('heroicon-o-calendar-days')
-                    ->authorize(fn (): bool => auth()->user()->can('update-ClubMember'))
+                    ->authorize(fn (): bool => Gate::allows('bulkSetJoiningDate', ClubMember::class))
                     ->modalSubmitAction(fn (Action $action): Action => $action->icon('heroicon-o-check'))
                     ->modalCancelAction(fn (Action $action): Action => $action->icon('heroicon-o-x-mark'))
                     ->schema([

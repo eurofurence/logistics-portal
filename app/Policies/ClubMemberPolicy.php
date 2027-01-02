@@ -47,6 +47,30 @@ class ClubMemberPolicy
         return ! $member->trashed() && $this->view($user, $member) && $user->checkPermissionTo('send-email-ClubMember');
     }
 
+    public function bulkSendEmail(User $user, ?ClubMember $member = null): bool
+    {
+        return $this->viewAny($user) && $user->checkPermissionTo('bulk-send-email-ClubMember')
+            && ! $member?->trashed();
+    }
+
+    public function bulkSetJoiningDate(User $user, ?ClubMember $member = null): bool
+    {
+        return $this->viewAny($user) && $user->checkPermissionTo('bulk-set-joining-date-ClubMember')
+            && ! $member?->trashed();
+    }
+
+    public function bulkSendPortalInvitation(User $user, ?ClubMember $member = null): bool
+    {
+        return $this->viewAny($user) && $user->checkPermissionTo('bulk-send-portal-invitation-ClubMember')
+            && ($member === null || $member->canUsePortal());
+    }
+
+    public function bulkResetPortalAccess(User $user, ?ClubMember $member = null): bool
+    {
+        return $this->viewAny($user) && $user->checkPermissionTo('bulk-reset-portal-access-ClubMember')
+            && ($member === null || $member->canUsePortal());
+    }
+
     public function manageFiles(User $user, ClubMember $member): bool
     {
         return ! $member->trashed() && $this->view($user, $member) && $user->checkPermissionTo('manage-files-ClubMember');

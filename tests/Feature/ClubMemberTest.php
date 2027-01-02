@@ -150,7 +150,7 @@ test('updates member data and renders escaped comments on the detail page', func
 });
 
 test('bulk joining date updates selected members and records each change in their history', function () {
-    $staff = clubMemberUser();
+    $staff = clubMemberUser(['view-any', 'view', 'bulk-set-joining-date']);
     $this->actingAs($staff);
     $this->travelTo(now()->setDate(2026, 10, 6)->setTime(12, 0));
     $first = ClubMember::factory()->create();
@@ -179,7 +179,7 @@ test('bulk joining date updates selected members and records each change in thei
 });
 
 test('bulk joining date rejects dates outside any selected membership without saving partial changes', function (array $attributes, string $date, string $message) {
-    $this->actingAs(clubMemberUser());
+    $this->actingAs(clubMemberUser(['view-any', 'view', 'bulk-set-joining-date']));
     $first = ClubMember::factory()->create();
     $second = ClubMember::factory()->create($attributes);
 
@@ -196,8 +196,8 @@ test('bulk joining date rejects dates outside any selected membership without sa
     'after departure' => [['left_at' => '2020-12-31'], '2021-01-01', 'members.bulk_joining_date_after_leaving'],
 ]);
 
-test('bulk joining date is unavailable without member update permission', function () {
-    $this->actingAs(clubMemberUser(['view-any', 'view']));
+test('editing individual members does not grant the bulk joining date action', function () {
+    $this->actingAs(clubMemberUser(['view-any', 'view', 'update']));
     $member = ClubMember::factory()->create();
     $action = TestAction::make('setJoiningDate')->table()->bulk();
 
@@ -211,7 +211,7 @@ test('bulk joining date is unavailable without member update permission', functi
 test('bulk email queues a private message per distinct selected address and skips invalid addresses', function () {
     Queue::fake([SendClubMemberMessage::class]);
     Mail::fake();
-    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $staff = clubMemberUser(['view-any', 'view', 'bulk-send-email']);
     $this->actingAs($staff);
     $first = ClubMember::factory()->create(['email' => 'first@example.com']);
     $second = ClubMember::factory()->create(['email' => 'second@example.com']);
@@ -240,9 +240,9 @@ test('bulk email queues a private message per distinct selected address and skip
     }
 });
 
-test('bulk email is unavailable without member email permission', function () {
+test('sending individual member email does not grant the bulk email action', function () {
     Queue::fake([SendClubMemberMessage::class]);
-    $this->actingAs(clubMemberUser(['view-any', 'view', 'update']));
+    $this->actingAs(clubMemberUser(['view-any', 'view', 'send-email']));
     $member = ClubMember::factory()->create();
     $action = TestAction::make('sendBulkEmail')->table()->bulk();
 
@@ -254,14 +254,14 @@ test('bulk email is unavailable without member email permission', function () {
 
 test('a queued member email is skipped if permissions or the recipient address have changed', function (string $change) {
     Mail::fake();
-    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $staff = clubMemberUser(['view-any', 'view', 'bulk-send-email']);
     $member = ClubMember::factory()->create(['email' => 'original@example.com']);
     $job = new SendClubMemberMessage($member->id, $staff->id, $member->email, 'Club news', 'Hello', $staff->email);
 
     if ($change === 'address') {
         $member->update(['email' => 'updated@example.com']);
     } else {
-        $staff->revokePermissionTo('send-email-ClubMember');
+        $staff->revokePermissionTo('bulk-send-email-ClubMember');
     }
 
     $job->handle();
