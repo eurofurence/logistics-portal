@@ -30,7 +30,9 @@ class ListClubMembers extends ListRecords
                 ->modalCancelAction(fn (Action $action): Action => $action
                     ->label(__('general.close'))
                     ->icon('heroicon-o-x-mark'))
-                ->modalContent(fn (ClubMemberRegistration $registration): View => view('filament.app.club-members.pending-invitations', [
+                ->registerModalActions([$this->revokeInvitationAction()])
+                ->modalContent(fn (Action $action, ClubMemberRegistration $registration): View => view('filament.app.club-members.pending-invitations', [
+                    'action' => $action,
                     'invitations' => $registration->pendingInvitations(auth()->user()),
                 ])),
             Action::make('inviteNewMember')
@@ -60,5 +62,35 @@ class ListClubMembers extends ListRecords
                 }),
             CreateAction::make()->icon('heroicon-o-user-plus'),
         ];
+    }
+
+    protected function revokeInvitationAction(): Action
+    {
+        return Action::make('revokeInvitation')
+            ->label(__('members.revoke_invitation'))
+            ->icon('heroicon-o-no-symbol')
+            ->color('danger')
+            ->link()
+            ->authorize('inviteNewMember', ClubMember::class)
+            ->requiresConfirmation()
+            ->modalDescription(fn (array $arguments): string => __('members.revoke_invitation_description', [
+                'email' => is_string($arguments['email'] ?? null) ? $arguments['email'] : '',
+            ]))
+            ->modalSubmitActionLabel(__('members.revoke_invitation'))
+            ->modalSubmitAction(fn (Action $action): Action => $action->icon('heroicon-o-no-symbol'))
+            ->modalCancelAction(fn (Action $action): Action => $action->icon('heroicon-o-x-mark'))
+            ->successNotificationTitle(__('members.invitation_revoked'))
+            ->action(function (array $arguments, ClubMemberRegistration $registration, Action $action): void {
+                $email = $arguments['email'] ?? null;
+                $version = $arguments['version'] ?? null;
+
+                if (is_string($email) && is_string($version) && $registration->revokeInvitation($email, $version, auth()->user())) {
+                    $action->success();
+
+                    return;
+                }
+
+                Notification::make()->title(__('members.invitation_no_longer_current'))->warning()->send();
+            });
     }
 }

@@ -27,7 +27,7 @@ class ClubMemberRegistration
 {
     private const int INVITATION_LIFETIME_HOURS = 48;
 
-    /** @return list<array{email: string, sent_at: CarbonImmutable}> */
+    /** @return list<array{email: string, sent_at: CarbonImmutable, version: string}> */
     public function pendingInvitations(User $actor): array
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
@@ -39,6 +39,7 @@ class ClubMemberRegistration
             ->map(fn (\stdClass $invitation): array => [
                 'email' => Crypt::decryptString($invitation->email),
                 'sent_at' => CarbonImmutable::parse($invitation->expires_at)->subHours(self::INVITATION_LIFETIME_HOURS),
+                'version' => hash('sha256', $invitation->email),
             ])
             ->all();
     }
@@ -47,7 +48,7 @@ class ClubMemberRegistration
     {
         Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
 
-        $emailDigest = hash_hmac('sha256', Str::lower($email), config('app.key'));
+        $emailDigest = $this->emailDigest($email);
         $secret = Str::random(64);
 
         DB::transaction(function () use ($email, $emailDigest, $secret): void {
@@ -62,6 +63,27 @@ class ClubMemberRegistration
                 throw ValidationException::withMessages(['email' => __('members.mail_failed')]);
             }
         });
+    }
+
+    public function revokeInvitation(string $email, string $version, User $actor): bool
+    {
+        Gate::forUser($actor)->authorize('inviteNewMember', ClubMember::class);
+
+        return DB::transaction(function () use ($email, $version): bool {
+            $query = $this->activeInvitations()->where('email_digest', $this->emailDigest($email));
+            $invitation = (clone $query)->lockForUpdate()->first(['email']);
+
+            if ($invitation === null || hash('sha256', $invitation->email) !== $version) {
+                return false;
+            }
+
+            return $query->delete() === 1;
+        });
+    }
+
+    private function emailDigest(string $email): string
+    {
+        return hash_hmac('sha256', Str::lower($email), config('app.key'));
     }
 
     public function checkInvitation(#[SensitiveParameter] string $secret): void

@@ -11,6 +11,7 @@
             <x-filament::badge color="warning" icon="heroicon-m-clock">
                 {{ __('members.invite_pending') }}
             </x-filament::badge>
+            {{ ($action->getModalAction('revokeInvitation'))(['email' => $invitation['email'], 'version' => $invitation['version']]) }}
         </li>
     @empty
         <li>{{ __('members.no_pending_invitations') }}</li>

@@ -18,11 +18,14 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Notifications\ClubMemberProfileChanged;
+use App\Services\ClubMemberRegistration;
 use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
+use Filament\Actions\Testing\TestAction;
 use Filament\Auth\MultiFactor\App\AppAuthentication;
 use Filament\Facades\Filament;
 use Filament\Notifications\Notification as FilamentNotification;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -315,6 +318,74 @@ test('creating members and sending portal invitations both require permission to
     Mail::assertNothingSent();
     $this->assertDatabaseCount('club_member_invitations', 0);
 })->with(['create', 'send-portal-invitation']);
+
+test('staff can revoke one pending invitation after confirming and its registration link stops working', function (): void {
+    Mail::fake();
+    $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $this->actingAs($staff);
+    $registration = app(ClubMemberRegistration::class);
+    $registration->invite('revoke@example.com', $staff);
+    $revokedLink = lastMemberPortalLink('registration');
+    $registration->invite('keep@example.com', $staff);
+    $otherLink = lastMemberPortalLink('registration');
+    $invitation = collect($registration->pendingInvitations($staff))->firstWhere('email', 'revoke@example.com');
+    $action = TestAction::make('revokeInvitation')->arguments(['email' => $invitation['email'], 'version' => $invitation['version']]);
+
+    $component = Livewire::test(ListClubMembers::class)->mountAction('pendingInvitations')
+        ->assertMountedActionModalSee([__('members.revoke_invitation'), $invitation['version']])
+        ->mountAction($action)->assertActionMounted(['pendingInvitations', $action])
+        ->assertMountedActionModalSee(__('members.revoke_invitation_description', ['email' => $invitation['email']]));
+    $this->assertDatabaseCount('club_member_invitations', 2);
+
+    $component->callMountedAction()->assertNotified(__('members.invitation_revoked'))
+        ->assertActionMounted('pendingInvitations')
+        ->assertMountedActionModalSee('keep@example.com')->assertMountedActionModalDontSee('revoke@example.com');
+
+    $check = route('member-portal.registration.check');
+    $this->postJson($check, ['token' => $revokedLink])->assertUnprocessable()->assertJsonValidationErrors('token');
+    $this->post(route('member-portal.registration.redeem'), [
+        'token' => $revokedLink,
+        'sona_name' => 'New Fox',
+        'password' => 'new-member-password',
+        'password_confirmation' => 'new-member-password',
+    ])->assertSessionHasErrors('token');
+    $this->postJson($check, ['token' => $otherLink])->assertNoContent();
+    $this->assertDatabaseCount('club_members', 0);
+    Mail::assertSentCount(2);
+});
+
+test('revoking an outdated invitation keeps the replacement link active even after a resend in the same second', function (): void {
+    Mail::fake();
+    $this->freezeTime();
+    $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $this->actingAs($staff);
+    $registration = app(ClubMemberRegistration::class);
+    $registration->invite('resend@example.com', $staff);
+    [$original] = $registration->pendingInvitations($staff);
+    $action = TestAction::make('revokeInvitation')->arguments(['email' => $original['email'], 'version' => $original['version']]);
+    $component = Livewire::test(ListClubMembers::class)->mountAction(['pendingInvitations', $action]);
+    $registration->invite('resend@example.com', $staff);
+
+    $component->callMountedAction()->assertNotified(__('members.invitation_no_longer_current'))
+        ->assertActionMounted('pendingInvitations')->assertMountedActionModalSee('resend@example.com');
+
+    $this->assertDatabaseCount('club_member_invitations', 1);
+    $this->postJson(route('member-portal.registration.check'), ['token' => lastMemberPortalLink('registration')])->assertNoContent();
+});
+
+test('revoking an invitation requires permission to manage pending invitations', function (): void {
+    Mail::fake();
+    $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
+    $registration = app(ClubMemberRegistration::class);
+    $registration->invite('pending@example.com', $staff);
+    [$invitation] = $registration->pendingInvitations($staff);
+    $viewer = memberPortalStaff(['view-any', 'view', 'create']);
+
+    expect(fn () => $registration->revokeInvitation($invitation['email'], $invitation['version'], $viewer))
+        ->toThrow(AuthorizationException::class);
+
+    $this->assertDatabaseCount('club_member_invitations', 1);
+});
 
 test('an invitation cannot register a duplicate sona name or be redeemed after expiry', function (): void {
     Mail::fake();

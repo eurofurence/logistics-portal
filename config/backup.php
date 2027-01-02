@@ -11,6 +11,12 @@ use Spatie\Backup\Tasks\Cleanup\Strategies\DefaultStrategy;
 use Spatie\Backup\Tasks\Monitor\HealthChecks\MaximumAgeInDays;
 use Spatie\Backup\Tasks\Monitor\HealthChecks\MaximumStorageInMegabytes;
 
+$discordWebhookUrl = trim((string) env('BACKUP_DISCORD_NOTIFICATION_WEBHOOK', ''));
+$discordNotificationChannels = filter_var($discordWebhookUrl, FILTER_VALIDATE_URL)
+    && preg_match('#^https?://#i', $discordWebhookUrl)
+    ? ['discord']
+    : [];
+
 return [
 
     'backup' => [
@@ -207,12 +213,12 @@ return [
      */
     'notifications' => [
         'notifications' => [
-            BackupHasFailedNotification::class => ['mail', 'discord'],
-            UnhealthyBackupWasFoundNotification::class => ['mail', 'discord'],
-            CleanupHasFailedNotification::class => ['mail', 'discord'],
-            BackupWasSuccessfulNotification::class => ['discord'],
-            HealthyBackupWasFoundNotification::class => ['discord'],
-            CleanupWasSuccessfulNotification::class => ['discord'],
+            BackupHasFailedNotification::class => ['mail', ...$discordNotificationChannels],
+            UnhealthyBackupWasFoundNotification::class => ['mail', ...$discordNotificationChannels],
+            CleanupHasFailedNotification::class => ['mail', ...$discordNotificationChannels],
+            BackupWasSuccessfulNotification::class => $discordNotificationChannels,
+            HealthyBackupWasFoundNotification::class => $discordNotificationChannels,
+            CleanupWasSuccessfulNotification::class => $discordNotificationChannels,
         ],
 
         /*
@@ -244,7 +250,7 @@ return [
         ],
 
         'discord' => [
-            'webhook_url' => env('BACKUP_DISCORD_NOTIFICATION_WEBHOOK', ''),
+            'webhook_url' => $discordWebhookUrl,
 
             /*
              * If this is an empty string, the name field on the webhook will be used.

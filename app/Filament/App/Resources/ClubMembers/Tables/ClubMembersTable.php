@@ -86,6 +86,7 @@ class ClubMembersTable
             ->recordActionContextMenu()
             ->checkIfRecordIsSelectableUsing(fn (ClubMember $record): bool => ! $record->trashed())
             ->toolbarActions([
+                SendClubMemberEmail::makeBulk(),
                 BulkAction::make('setJoiningDate')
                     ->label(__('members.bulk_set_joining_date'))
                     ->icon('heroicon-o-calendar-days')

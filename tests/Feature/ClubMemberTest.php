@@ -5,6 +5,7 @@ use App\Filament\App\Resources\ClubMembers\Pages\CreateClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
 use App\Filament\App\Resources\ClubMembers\Pages\ViewClubMember;
+use App\Jobs\SendClubMemberMessage;
 use App\Mail\ClubMemberMessage;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
@@ -22,6 +23,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -205,6 +207,67 @@ test('bulk joining date is unavailable without member update permission', functi
 
     expect($member->refresh()->joined_at->toDateString())->toBe('2020-01-01');
 });
+
+test('bulk email queues a private message per distinct selected address and skips invalid addresses', function () {
+    Queue::fake([SendClubMemberMessage::class]);
+    Mail::fake();
+    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $this->actingAs($staff);
+    $first = ClubMember::factory()->create(['email' => 'first@example.com']);
+    $second = ClubMember::factory()->create(['email' => 'second@example.com']);
+    $duplicate = ClubMember::factory()->create(['email' => 'first@example.com']);
+    $invalid = ClubMember::factory()->create(['email' => 'invalid']);
+    ClubMember::factory()->create(['email' => 'unselected@example.com']);
+    $action = TestAction::make('sendBulkEmail')->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)
+        ->selectTableRecords([$first, $second, $duplicate, $invalid])
+        ->mountAction($action)->assertSchemaStateSet(['reply_email' => $staff->email])
+        ->fillForm(['reply_email' => 'office@example.com', 'subject' => 'Club news', 'body' => 'Hello everyone'])
+        ->callMountedAction()->assertHasNoActionErrors()
+        ->assertNotified(Notification::make()->warning()->title(trans_choice('members.bulk_email_queued', 2))
+            ->body(__('members.bulk_email_incomplete', ['skipped' => 1, 'failed' => 0])));
+
+    Queue::assertPushed(SendClubMemberMessage::class, 2);
+    Mail::assertNothingSent();
+    Queue::pushed(SendClubMemberMessage::class)->each(fn (SendClubMemberMessage $job) => $job->handle());
+
+    Mail::assertSentCount(2);
+    foreach (['first@example.com', 'second@example.com'] as $recipient) {
+        Mail::assertSent(ClubMemberMessage::class, fn (ClubMemberMessage $mail): bool => $mail->hasTo($recipient)
+            && count($mail->to) === 1 && $mail->cc === [] && $mail->bcc === []
+            && $mail->hasReplyTo('office@example.com') && $mail->hasSubject('Club news') && $mail->messageBody === 'Hello everyone');
+    }
+});
+
+test('bulk email is unavailable without member email permission', function () {
+    Queue::fake([SendClubMemberMessage::class]);
+    $this->actingAs(clubMemberUser(['view-any', 'view', 'update']));
+    $member = ClubMember::factory()->create();
+    $action = TestAction::make('sendBulkEmail')->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)->selectTableRecords([$member])
+        ->assertActionHidden($action)->mountAction($action)->assertActionNotMounted();
+
+    Queue::assertNotPushed(SendClubMemberMessage::class);
+});
+
+test('a queued member email is skipped if permissions or the recipient address have changed', function (string $change) {
+    Mail::fake();
+    $staff = clubMemberUser(['view-any', 'view', 'send-email']);
+    $member = ClubMember::factory()->create(['email' => 'original@example.com']);
+    $job = new SendClubMemberMessage($member->id, $staff->id, $member->email, 'Club news', 'Hello', $staff->email);
+
+    if ($change === 'address') {
+        $member->update(['email' => 'updated@example.com']);
+    } else {
+        $staff->revokePermissionTo('send-email-ClubMember');
+    }
+
+    $job->handle();
+
+    Mail::assertNothingSent();
+})->with(['address', 'permission']);
 
 test('matches status filters to membership boundaries', function (string $joined, ?string $left, string $expected) {
     $this->actingAs(clubMemberUser());
