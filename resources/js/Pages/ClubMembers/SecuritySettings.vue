@@ -27,9 +27,21 @@ const recoveryCodes = ref([])
 const busy = ref(false)
 const errors = ref({})
 const status = ref('')
+const credentialConfirmationHint = computed(() => {
+    if (!password.value) return labels.value.confirm_password_hint
+    if (authenticatorEnabled.value && !authorizationCode.value) return labels.value.confirm_code_hint
+    return ''
+})
 
 function credentials() {
     return { current_password: password.value, code: authorizationCode.value }
+}
+
+function reportCredentialsValidity() {
+    const passwordField = document.getElementById('security-password')
+    const codeField = document.getElementById('security-code')
+
+    return passwordField?.reportValidity() && (!codeField || codeField.reportValidity())
 }
 
 async function run(operation) {
@@ -53,13 +65,7 @@ async function run(operation) {
 }
 
 function addPasskey() {
-    if (busy.value) return
-
-    if (!passkeyOptions.value) {
-        const passwordField = document.getElementById('security-password')
-        const codeField = document.getElementById('security-code')
-        if (!passwordField?.reportValidity() || (codeField && !codeField.reportValidity())) return
-    }
+    if (busy.value || (!passkeyOptions.value && !reportCredentialsValidity())) return
 
     return run(async () => {
         if (!passkeyOptions.value) {
@@ -90,6 +96,8 @@ function addPasskey() {
 }
 
 function removePasskey(passkey) {
+    if (busy.value || !reportCredentialsValidity()) return
+
     return run(async () => {
         const { data } = await axios.delete(`${props.links.passkeys}/${passkey.id}`, { data: credentials() })
         passkeys.value = passkeys.value.filter(({ id }) => id !== passkey.id)
@@ -98,6 +106,8 @@ function removePasskey(passkey) {
 }
 
 function startAuthenticator() {
+    if (busy.value || !reportCredentialsValidity()) return
+
     return run(async () => {
         const { data } = await axios.post(props.links.authenticatorSetup, credentials())
         setup.value = data
@@ -115,6 +125,8 @@ function enableAuthenticator() {
 }
 
 function disableAuthenticator() {
+    if (busy.value || !reportCredentialsValidity()) return
+
     return run(async () => {
         const { data } = await axios.delete(props.links.authenticator, { data: credentials() })
         authenticatorEnabled.value = false
@@ -148,11 +160,16 @@ function disableAuthenticator() {
                 <li v-for="passkey in passkeys" :key="passkey.id" class="flex items-center justify-between gap-3 py-2 text-sm">
                     <span class="min-w-0 break-all">{{ passkey.name }}</span>
                     <button
-                        type="button" class="portal-link shrink-0" :disabled="busy || !password"
-                        :aria-label="`${labels.remove_passkey} ${passkey.name}`" @click="removePasskey(passkey)"
+                        type="button" class="portal-link shrink-0 enabled:cursor-pointer" :disabled="busy"
+                        :aria-label="`${labels.remove_passkey} ${passkey.name}`"
+                        :aria-describedby="credentialConfirmationHint ? 'passkey-removal-hint' : undefined"
+                        @click="removePasskey(passkey)"
                     >{{ labels.remove_passkey }}</button>
                 </li>
             </ul>
+            <p v-if="passkeys.length && credentialConfirmationHint" id="passkey-removal-hint" class="text-sm text-slate-600 dark:text-slate-400">
+                {{ credentialConfirmationHint }}
+            </p>
             <form v-if="supportsPasskeys" class="space-y-3" @submit.prevent="addPasskey">
                 <PortalField id="passkey-name" v-model="passkeyName" :label="labels.passkey_name" maxlength="100" required />
                 <button class="portal-button" type="submit" :disabled="busy">
@@ -177,11 +194,20 @@ function disableAuthenticator() {
             </form>
             <button
                 v-else-if="authenticatorEnabled" type="button" class="portal-link text-sm"
-                :disabled="busy || !password" @click="disableAuthenticator"
+                :disabled="busy"
+                :aria-describedby="credentialConfirmationHint ? 'authenticator-confirmation-hint' : undefined"
+                @click="disableAuthenticator"
             >{{ labels.disable_authenticator }}</button>
-            <button v-else type="button" class="portal-button" :disabled="busy || !password" @click="startAuthenticator">
+            <button
+                v-else type="button" class="portal-button" :disabled="busy"
+                :aria-describedby="credentialConfirmationHint ? 'authenticator-confirmation-hint' : undefined"
+                @click="startAuthenticator"
+            >
                 {{ labels.setup_authenticator }}
             </button>
+            <p v-if="!setup && credentialConfirmationHint" id="authenticator-confirmation-hint" class="text-sm text-slate-600 dark:text-slate-400">
+                {{ credentialConfirmationHint }}
+            </p>
             <div v-if="recoveryCodes.length" class="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100">
                 <h4 class="font-semibold">{{ labels.recovery_codes }}</h4>
                 <p>{{ labels.save_recovery_codes }}</p>

@@ -46,6 +46,8 @@ return [
         'security' => [
             'title' => 'Anmeldesicherheit',
             'confirm_changes' => 'Sicherheitsänderungen bestätigen',
+            'confirm_password_hint' => 'Gib oben dein aktuelles Passwort ein, um fortzufahren.',
+            'confirm_code_hint' => 'Gib oben einen Authenticator- oder Wiederherstellungscode ein, um fortzufahren.',
             'code' => 'Authenticator- oder Wiederherstellungscode',
             'sign_in_passkey' => 'Mit Passkey anmelden',
             'passkey_error' => 'Die Passkey-Anmeldung ist fehlgeschlagen.',
