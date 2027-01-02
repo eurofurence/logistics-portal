@@ -49,6 +49,7 @@ use Spatie\Permission\Traits\HasRoles;
  * @property array<array-key, mixed>|null $ex_groups
  * @property string|null $avatar
  * @property string|null $profile_image_url
+ * @property string|null $profile_image_path
  * @property int $locked
  * @property int $failed_login_attempts
  * @property string|null $comment
@@ -148,6 +149,7 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
     protected $hidden = [
         'password',
         'profile_image_url',
+        'profile_image_path',
         'remember_token',
         'failed_login_attempts',
         'known_login_devices',
@@ -213,7 +215,15 @@ class User extends Authenticatable implements FilamentUser, HasAppAuthentication
             ->sortBy([['updated_at', 'desc'], ['id', 'desc']])
             ->first(fn (SsoIdentity $identity): bool => $identity->provider->enabled && filled($identity->profile['avatar'] ?? null));
 
-        return $connection?->profile['avatar'] ?? $this->profile_image_url ?? ProfileImageUrl::normalize($this->avatar);
+        return $connection?->profile['avatar'] ?? $this->getUploadedProfileImageUrl() ?? $this->profile_image_url ?? ProfileImageUrl::normalize($this->avatar);
+    }
+
+    public function getUploadedProfileImageUrl(): ?string
+    {
+        return $this->profile_image_path ? route('users.profile-image', [
+            'user' => $this,
+            'v' => basename($this->profile_image_path),
+        ]) : null;
     }
 
     public function ssoIdentities(): HasMany

@@ -322,6 +322,26 @@ test('admin saves translated rank descriptions and app availability', function (
     expect($rank->localizedDescription())->toBe('English description');
 });
 
+test('admin can add and remove permissions when editing a rank', function () {
+    ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
+    foreach (['access-adminpanel', 'view-any-Role', 'view-Role', 'update-Role'] as $permission) {
+        $actor->givePermissionTo(Permission::findOrCreate($permission, 'web'));
+    }
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $removed = Permission::findOrCreate('view-Item', 'web');
+    $retained = Permission::findOrCreate('view-any-Item', 'web');
+    $added = Permission::findOrCreate('update-Item', 'web');
+    $rank->givePermissionTo($removed, $retained);
+
+    $page = Livewire::test(EditRole::class, ['record' => $rank->id]);
+    expect($page->get('data.permissions'))->toEqualCanonicalizing([(string) $removed->id, (string) $retained->id]);
+
+    $page->fillForm(['permissions' => [(string) $retained->id, (string) $added->id]])
+        ->call('save')->assertHasNoFormErrors();
+
+    expect($rank->fresh()->permissions->modelKeys())->toEqualCanonicalizing([$retained->id, $added->id]);
+});
+
 test('admin cannot forge rank metadata without its field permission', function (string $field, mixed $value) {
     ['actor' => $actor, 'rank' => $rank] = departmentManagementScenario();
     foreach (['access-adminpanel', 'view-any-Role', 'view-Role', 'update-Role'] as $permission) {

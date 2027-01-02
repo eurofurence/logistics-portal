@@ -4,6 +4,7 @@ namespace App\Providers\Filament;
 
 use Althinect\FilamentSpatieRolesPermissions\FilamentSpatieRolesPermissionsPlugin;
 use App\Filament\Admin\Pages\HealthCheckResults;
+use App\Filament\Admin\Resources\Roles\Pages\EditRole;
 use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Auth\Login;
 use App\Filament\Pages\Auth\SettingsAppAuthentication;
@@ -49,6 +50,7 @@ class AdminPanelProvider extends PanelProvider
             ->brandName(fn (): string => app(GeneralSettings::class)->displayName())
             ->favicon(fn (): string => app(ThemeSettings::class)->faviconUrl())
             ->renderHook(PanelsRenderHook::HEAD_END, fn (): View => view('components.site-meta', ['allowIndexing' => false]))
+            ->renderHook(PanelsRenderHook::STYLES_AFTER, fn (): View => view('filament.admin.pages.role-permissions-styles'), scopes: EditRole::class)
             // ->viteTheme('resources/css/filament/admin/theme.css')
             ->colors(function (): array {
                 try {
