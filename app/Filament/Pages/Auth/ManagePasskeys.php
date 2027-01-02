@@ -49,6 +49,14 @@ class ManagePasskeys extends PasskeysComponent implements HasActions, HasSchemas
         Notification::make()->title(__('filament-passkeys::passkeys.deleted_notification_title'))->success()->send();
     }
 
+    /** @return array<string, mixed> */
+    public function preparePasskeyRegistration(): array
+    {
+        $this->validate();
+
+        return json_decode($this->generatePasskeyOptions(), associative: true, flags: JSON_THROW_ON_ERROR);
+    }
+
     public function storePasskey(string $passkey): void
     {
         $this->currentUser();

@@ -1,7 +1,7 @@
 <script setup>
 import { usePage } from '@inertiajs/vue3'
 import axios from 'axios'
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import PortalField from './PortalField.vue'
 import { requestPasskey, supportsPasskeys } from './passkeys'
 
@@ -20,6 +20,8 @@ const password = ref('')
 const authorizationCode = ref('')
 const setupCode = ref('')
 const passkeyName = ref('')
+const passkeyOptions = shallowRef(null)
+const registeringPasskey = ref(false)
 const setup = ref(null)
 const recoveryCodes = ref([])
 const busy = ref(false)
@@ -51,10 +53,36 @@ async function run(operation) {
 }
 
 function addPasskey() {
+    if (busy.value) return
+
+    if (!passkeyOptions.value) {
+        const passwordField = document.getElementById('security-password')
+        const codeField = document.getElementById('security-code')
+        if (!passwordField?.reportValidity() || (codeField && !codeField.reportValidity())) return
+    }
+
     return run(async () => {
-        const { data: options } = await axios.post(props.links.passkeyOptions, credentials())
-        const credential = await requestPasskey(options, true)
-        const { data } = await axios.post(props.links.passkeys, { name: passkeyName.value, credential })
+        if (!passkeyOptions.value) {
+            const { data: options } = await axios.post(props.links.passkeyOptions, credentials(), { timeout: 30_000 })
+            passkeyOptions.value = options
+            if (navigator.userActivation?.isActive === false) return
+        }
+
+        const name = passkeyName.value
+        registeringPasskey.value = true
+        let credential
+        try {
+            credential = await requestPasskey(passkeyOptions.value, true)
+            passkeyOptions.value = null
+        } catch (error) {
+            if (error.name !== 'NotAllowedError') passkeyOptions.value = null
+            errors.value = { passkey: [labels.value.passkey_registration_failed] }
+            return
+        } finally {
+            registeringPasskey.value = false
+        }
+
+        const { data } = await axios.post(props.links.passkeys, { name, credential })
         passkeys.value.push(data)
         passkeyName.value = ''
         status.value = labels.value.passkey_added
@@ -127,7 +155,10 @@ function disableAuthenticator() {
             </ul>
             <form v-if="supportsPasskeys" class="space-y-3" @submit.prevent="addPasskey">
                 <PortalField id="passkey-name" v-model="passkeyName" :label="labels.passkey_name" maxlength="100" required />
-                <button class="portal-button" type="submit" :disabled="busy || !password">{{ labels.add_passkey }}</button>
+                <button class="portal-button" type="submit" :disabled="busy">
+                    {{ passkeyOptions ? labels.open_passkey_prompt : labels.add_passkey }}
+                </button>
+                <p v-if="registeringPasskey" role="status" class="text-sm">{{ labels.passkey_registration_busy }}</p>
             </form>
             <p v-else class="text-sm text-slate-600 dark:text-slate-400">{{ labels.passkeys_unavailable }}</p>
         </div>

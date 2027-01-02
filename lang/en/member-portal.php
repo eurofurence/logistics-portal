@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'staff_login_hint' => 'If you have a club account, sign in to the member portal with your Sona name.',
+    'staff_login_link' => 'Go to member sign-in',
     'ui' => [
         'birth_date_format' => 'YYYY-MM-DD',
         'required_fields' => 'Fields marked with * are required.',
@@ -51,6 +53,9 @@ return [
             'passkeys_unavailable' => 'Passkeys require a compatible browser and a secure connection.',
             'passkey_name' => 'Passkey name',
             'add_passkey' => 'Add passkey',
+            'open_passkey_prompt' => 'Open device prompt',
+            'passkey_registration_busy' => 'Confirm setup in your device prompt.',
+            'passkey_registration_failed' => 'Passkey setup was cancelled or could not be started. Please try again.',
             'remove_passkey' => 'Remove',
             'passkey_added' => 'Passkey added.',
             'authenticator' => 'Authenticator app (2FA)',

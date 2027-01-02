@@ -15,6 +15,7 @@ class GeneratePasskeyRegistrationOptions extends GeneratePasskeyRegisterOptionsA
     {
         $options = parent::execute($authenticatable, asJson: false);
         $options->pubKeyCredParams = [PublicKeyCredentialParameters::createPk(-7), PublicKeyCredentialParameters::createPk(-257)];
+        $options->timeout = 60_000;
 
         return $asJson ? Serializer::make()->toJson($options) : $options;
     }

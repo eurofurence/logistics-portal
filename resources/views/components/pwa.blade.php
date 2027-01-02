@@ -8,7 +8,7 @@
 
     <link rel="manifest" href="{{ route('pwa.manifest', ['lang' => app()->getLocale()], false) }}">
     <meta name="theme-color" content="#007bff">
-    <link rel="apple-touch-icon" href="/images/pwa-192.png">
+    <link rel="apple-touch-icon" href="{{ $pwaConfiguration->iconUrl(192) }}">
     @if (auth()->check() && filled(config('webpush.vapid.public_key')) && filled(config('webpush.vapid.private_key')))
         <script src="/push-notifications.js?v={{ hash_file('sha256', public_path('push-notifications.js')) }}" data-navigate-once></script>
     @endif

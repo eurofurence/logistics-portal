@@ -13,6 +13,8 @@ return [
     'empty_passkeys_description' => 'Add your first device to sign in conveniently without a password.',
     'passkeys_enabled' => 'Enable passkey sign-in',
     'passkeys_help' => 'Allows signing in using a registered device. Independent of two-factor authentication.',
+    'member_portal_login_hint' => 'Show member sign-in hint',
+    'member_portal_login_hint_help' => 'Shows a link to the member portal on the app and admin sign-in pages.',
     'two_factor_title' => 'Two-factor authentication',
     'two_factor_description' => 'Protect your password sign-in with an additional code from your authenticator app. Recovery codes help you sign in if you lose access to your device.',
     'two_factor_required' => 'Require two-factor authentication',

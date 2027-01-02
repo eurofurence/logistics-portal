@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'staff_login_hint' => 'Mit einem Vereinskonto meldest du dich im Mitgliederportal mit deinem Sona-Namen an.',
+    'staff_login_link' => 'Zum Vereinslogin',
     'ui' => [
         'birth_date_format' => 'TT.MM.JJJJ',
         'required_fields' => 'Mit * gekennzeichnete Felder sind Pflichtfelder.',
@@ -51,6 +53,9 @@ return [
             'passkeys_unavailable' => 'Für Passkeys brauchst du einen kompatiblen Browser und eine sichere Verbindung.',
             'passkey_name' => 'Passkey-Name',
             'add_passkey' => 'Passkey hinzufügen',
+            'open_passkey_prompt' => 'Geräte-Dialog öffnen',
+            'passkey_registration_busy' => 'Bestätige die Einrichtung im Geräte-Dialog.',
+            'passkey_registration_failed' => 'Die Passkey-Einrichtung wurde abgebrochen oder konnte nicht gestartet werden. Bitte versuche es erneut.',
             'remove_passkey' => 'Entfernen',
             'passkey_added' => 'Passkey hinzugefügt.',
             'authenticator' => 'Authenticator-App (2FA)',

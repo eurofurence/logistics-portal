@@ -204,7 +204,9 @@ test('generates discoverable registration options with required device verificat
     Filament::setCurrentPanel(Filament::getPanel('app'));
 
     Livewire::test(ManagePasskeys::class)->set('name', 'Laptop')
-        ->call('validatePasskeyProperties')->assertHasNoErrors()->assertDispatched('passkeyPropertiesValidated');
+        ->call('preparePasskeyRegistration')->assertHasNoErrors()
+        ->assertReturned(fn (array $options): bool => $options['timeout'] === 60_000
+            && $options['challenge'] === json_decode(session('passkey-registration-options'), true)['challenge']);
 
     $options = json_decode(session('passkey-registration-options'), true);
     expect($options['authenticatorSelection']['userVerification'])->toBe('required');

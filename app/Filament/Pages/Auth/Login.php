@@ -13,7 +13,10 @@ use Filament\Actions\Action;
 use Filament\Auth\Http\Responses\Contracts\LoginResponse;
 use Filament\Exceptions\NoDefaultPanelSetException;
 use Filament\Facades\Filament;
+use Filament\Schemas\Components\Callout;
 use Filament\Schemas\Schema;
+use Filament\Support\Enums\IconSize;
+use Filament\Support\Icons\Heroicon;
 use Illuminate\Validation\ValidationException;
 use Spatie\LaravelPasskeys\Events\PasskeyUsedToAuthenticateEvent;
 use Spatie\LaravelPasskeys\Http\Requests\AuthenticateUsingPasskeysRequest;
@@ -184,7 +187,23 @@ class Login extends \Filament\Auth\Pages\Login
 
     public function form(Schema $schema): Schema
     {
-        return parent::form($schema);
+        $schema = parent::form($schema);
+
+        return $schema->components([
+            ...$schema->getComponents(),
+            Callout::make(__('member-portal.staff_login_hint'))
+                ->visible(fn (): bool => app(LoginSettings::class)->member_portal_login_hint)
+                ->info()
+                ->color(null)
+                ->iconSize(IconSize::Small)
+                ->actions([
+                    Action::make('memberPortalLogin')
+                        ->label(__('member-portal.staff_login_link'))
+                        ->icon(Heroicon::OutlinedArrowRightOnRectangle)
+                        ->url(route('member-portal.login'))
+                        ->link(),
+                ]),
+        ]);
     }
 
     protected function getFormActions(): array
