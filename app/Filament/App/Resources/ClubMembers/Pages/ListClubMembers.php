@@ -31,7 +31,7 @@ class ListClubMembers extends ListRecords
                     ->label(__('general.close'))
                     ->icon('heroicon-o-x-mark'))
                 ->modalContent(fn (ClubMemberRegistration $registration): View => view('filament.app.club-members.pending-invitations', [
-                    'emails' => $registration->pendingInvitationEmails(auth()->user()),
+                    'invitations' => $registration->pendingInvitations(auth()->user()),
                 ])),
             Action::make('inviteNewMember')
                 ->label(__('member-portal.invite_new_member'))

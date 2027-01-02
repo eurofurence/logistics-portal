@@ -11,6 +11,7 @@ use App\Http\Middleware\VerifyCsrfToken;
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
+use App\Models\ClubMemberChange;
 use App\Models\ClubMemberPasskey;
 use App\Models\ClubMemberToken;
 use App\Models\Permission;
@@ -199,6 +200,7 @@ test('the panel and member portal can be used in parallel in the same browser', 
 });
 
 test('the member list sends invitations and only the latest link can register a new member', function (): void {
+    $this->travelTo(now()->parse('2026-03-28 12:34', 'UTC'));
     Mail::fake();
     $staff = memberPortalStaff(['view-any', 'view', 'create', 'send-portal-invitation']);
     $this->actingAs($staff);
@@ -209,12 +211,14 @@ test('the member list sends invitations and only the latest link can register a 
     $list->callAction('inviteNewMember', ['email' => 'New.Member@example.com'])->assertNotified()
         ->assertDontSee('New.Member@example.com')->assertDontSee(__('members.invite_pending'));
     $list->mountAction('pendingInvitations')->assertActionMounted('pendingInvitations')
-        ->assertMountedActionModalSee(['ID#1', 'New.Member@example.com', __('members.invite_pending')])
+        ->assertMountedActionModalSee(['ID#1', 'New.Member@example.com', '28.03.2026 13:34', __('members.invite_pending')])
         ->unmountAction();
     $obsolete = lastMemberPortalLink('registration');
+    $this->travelTo(now()->parse('2026-03-29 12:50', 'UTC'));
     $list->callAction('inviteNewMember', ['email' => 'new.member@example.com'])->assertNotified();
     $list->mountAction('pendingInvitations')
-        ->assertMountedActionModalSee('new.member@example.com')->assertMountedActionModalDontSee('ID#2')
+        ->assertMountedActionModalSee(['new.member@example.com', '29.03.2026 14:50'])
+        ->assertMountedActionModalDontSee(['ID#2', '28.03.2026 13:34'])
         ->unmountAction();
     $secret = lastMemberPortalLink('registration');
 
@@ -255,6 +259,10 @@ test('the member list sends invitations and only the latest link can register a 
 
     $this->postJson($check, ['token' => $secret])->assertUnprocessable()->assertJsonValidationErrors('token');
     $this->post($registration, ['token' => $secret, ...$profile])->assertSessionHasErrors('token');
+    $entry = $member->changes()->sole();
+    expect($entry->field)->toBe(ClubMemberChange::PORTAL_REGISTERED)
+        ->and($entry->changed_by_member)->toBeTrue()
+        ->and($entry->staff_id)->toBeNull();
     $this->assertDatabaseCount('club_member_invitations', 0);
     Mail::assertSentCount(3);
     Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'registration-confirmed'
@@ -407,6 +415,12 @@ test('staff can invite two distinct accounts with the same address and only the 
     $this->assertAuthenticatedAs($staff, 'web');
     expect(Hash::check($newPassword['password'], $account->refresh()->password))->toBeTrue();
     $this->post(route('member-portal.activation.redeem'), ['token' => $secret, ...$newPassword])->assertSessionHasErrors('token');
+    $entries = $members[0]->changes()->orderBy('id')->get();
+    expect($entries->pluck('field')->all())->toBe([
+        ClubMemberChange::PORTAL_ACCOUNT_CREATED, ClubMemberChange::PORTAL_ACTIVATION_SENT,
+        ClubMemberChange::PORTAL_ACTIVATION_SENT, ClubMemberChange::PORTAL_ACTIVATED,
+    ])->and($entries->pluck('staff_id')->all())->toBe([$staff->id, $staff->id, $staff->id, null])
+        ->and($entries->pluck('changed_by_member')->all())->toBe([false, false, false, true]);
     $this->post(route('member-portal.logout'))->assertRedirect();
     $this->assertGuest(ClubMemberAccount::GUARD);
     $this->assertAuthenticatedAs($staff, 'web');
@@ -414,7 +428,7 @@ test('staff can invite two distinct accounts with the same address and only the 
 
 test('staff can resend login details and reset an activated member account', function (): void {
     Mail::fake();
-    $staff = memberPortalStaff(['view-any', 'view', 'send-portal-invitation']);
+    $staff = memberPortalStaff(['view-any', 'view', 'send-portal-invitation', 'view-history']);
     $account = ClubMemberAccount::factory()->create();
     $member = $account->member;
     $previousPassword = $account->password;
@@ -446,9 +460,17 @@ test('staff can resend login details and reset an activated member account', fun
         'password_confirmation' => 'replacement-member-password',
     ])->assertRedirect();
     expect(Hash::check('replacement-member-password', $account->fresh()->password))->toBeTrue();
+    $entries = $member->changes()->orderBy('id')->get();
+    expect($entries->pluck('field')->all())->toBe([
+        ClubMemberChange::PORTAL_ACCESS_SENT, ClubMemberChange::PORTAL_ACCESS_RESET, ClubMemberChange::PORTAL_ACTIVATED,
+    ])->and($entries->pluck('staff_id')->all())->toBe([$staff->id, $staff->id, null]);
+    expect($entries->first()->previous_value)->toBeNull()
+        ->and($entries->first()->new_value)->toBeNull();
+    Livewire::test(ChangesRelationManager::class, ['ownerRecord' => $member, 'pageClass' => ViewClubMember::class])
+        ->assertCanSeeTableRecords($entries)->assertSee(__('members.portal_access_sent'));
 });
 
-test('a failed reset email preserves the existing member access', function (): void {
+test('a failed access email preserves the existing member access without creating a history entry', function (string $action): void {
     $staff = memberPortalStaff(['view-any', 'view', 'send-portal-invitation']);
     $account = ClubMemberAccount::factory()->create();
     $password = $account->password;
@@ -457,10 +479,26 @@ test('a failed reset email preserves the existing member access', function (): v
     Mail::shouldReceive('to')->once()->andThrow(new RuntimeException('Mailer unavailable'));
 
     Livewire::test(ViewClubMember::class, ['record' => $account->club_member_id])
-        ->callAction('resetPortalAccess')->assertNotified();
+        ->callAction($action)->assertNotified();
     expect($account->fresh()->password)->toBe($password)
         ->and($account->fresh()->session_version)->toBe($version);
     $this->assertDatabaseCount('club_member_tokens', 0);
+    $this->assertDatabaseCount('club_member_changes', 0);
+})->with(['login details' => 'sendPortalInvitation', 'reset link' => 'resetPortalAccess']);
+
+test('a failed activation email records the portal account creation without recording a send', function (): void {
+    $staff = memberPortalStaff(['view-any', 'view', 'send-portal-invitation']);
+    $member = ClubMember::factory()->create();
+    $this->actingAs($staff);
+    Mail::shouldReceive('to')->once()->andThrow(new RuntimeException('Mailer unavailable'));
+
+    Livewire::test(ViewClubMember::class, ['record' => $member->id])
+        ->callAction('sendPortalInvitation')->assertNotified(FilamentNotification::make()->title(__('members.mail_failed'))->danger());
+
+    expect($member->portalAccount()->exists())->toBeTrue();
+    $entry = $member->changes()->sole();
+    expect($entry->field)->toBe(ClubMemberChange::PORTAL_ACCOUNT_CREATED)
+        ->and($entry->staff_id)->toBe($staff->id);
 });
 
 test('login follows the current sona name and rejects ambiguous names', function (): void {

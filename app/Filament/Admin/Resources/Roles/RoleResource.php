@@ -8,10 +8,13 @@ use App\Filament\Admin\Resources\Roles\Pages\EditRole;
 use App\Filament\Admin\Resources\Roles\Pages\ListRoles;
 use App\Filament\Admin\Resources\Roles\Pages\ViewRole;
 use App\Models\Role;
+use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
+use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Table;
 use Illuminate\Auth\Access\Response;
@@ -58,6 +61,38 @@ class RoleResource extends BaseRoleResource
         return $table->columns([
             ...$table->getColumns(),
             IconColumn::make('assignable_in_app')->label(__('department_members.assignable'))->boolean(),
+        ])->pushRecordActions([
+            Action::make('duplicate')
+                ->label(__('filament-actions::replicate.single.label'))
+                ->icon(Heroicon::Square2Stack)
+                ->authorize(fn (Role $record): bool => ! $record->isMaster() && static::canCreate() && static::canView($record))
+                ->modalHeading(fn (Role $record): string => __('filament-actions::replicate.single.modal.heading', ['label' => $record->name]))
+                ->modalSubmitActionLabel(__('filament-actions::replicate.single.modal.actions.replicate.label'))
+                ->modalSubmitAction(fn (Action $action): Action => $action->icon(Heroicon::Square2Stack))
+                ->modalCancelAction(fn (Action $action): Action => $action->icon(Heroicon::XMark))
+                ->schema([
+                    TextInput::make('name')
+                        ->label(__('filament-spatie-roles-permissions::filament-spatie.field.name'))
+                        ->trim()
+                        ->required()
+                        ->maxLength(255)
+                        ->unique(table: Role::class, ignoreRecord: false),
+                ])
+                ->databaseTransaction()
+                ->successNotificationTitle(__('general.entry_duplicated'))
+                ->action(function (Role $record, array $data, Action $action): void {
+                    $copy = Role::query()->create([
+                        'name' => $data['name'],
+                        'guard_name' => $record->guard_name,
+                        ...static::filterMetadata([
+                            'description' => $record->getTranslations('description'),
+                            'assignable_in_app' => $record->assignable_in_app,
+                        ]),
+                    ]);
+                    $copy->syncPermissions($record->permissions);
+
+                    $action->success();
+                }),
         ]);
     }
 

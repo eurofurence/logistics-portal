@@ -5,13 +5,17 @@ namespace App\Filament\App\Resources\ClubMembers\Tables;
 use App\Filament\App\Resources\ClubMembers\Actions\SendClubMemberEmail;
 use App\Filament\App\Resources\ClubMembers\Actions\SendClubMemberInvitation;
 use App\Models\ClubMember;
+use App\Services\UpdateClubMember;
+use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Actions\BulkAction;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\EditAction;
 use Filament\Actions\RestoreAction;
 use Filament\Actions\ViewAction;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\TextInput;
+use Filament\Schemas\Schema;
 use Filament\Support\Enums\Width;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Filters\Filter;
@@ -20,6 +24,8 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Filters\TrashedFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Validation\ValidationException;
 use Parfaitementweb\FilamentCountryField\Forms\Components\Country;
 
 class ClubMembersTable
@@ -78,6 +84,31 @@ class ClubMembersTable
                 ? $query
                 : $query->orderByPersonalData(['last_name', 'first_name']))
             ->recordActionContextMenu()
+            ->checkIfRecordIsSelectableUsing(fn (ClubMember $record): bool => ! $record->trashed())
+            ->toolbarActions([
+                BulkAction::make('setJoiningDate')
+                    ->label(__('members.bulk_set_joining_date'))
+                    ->icon('heroicon-o-calendar-days')
+                    ->authorize(fn (): bool => auth()->user()->can('update-ClubMember'))
+                    ->modalSubmitAction(fn (Action $action): Action => $action->icon('heroicon-o-check'))
+                    ->modalCancelAction(fn (Action $action): Action => $action->icon('heroicon-o-x-mark'))
+                    ->schema([
+                        DatePicker::make('joined_at')->label(__('members.joined_at'))->required()->rule('date_format:Y-m-d'),
+                    ])
+                    ->deselectRecordsAfterCompletion()
+                    ->successNotificationTitle(__('members.bulk_joining_date_saved'))
+                    ->action(function (Collection $records, array $data, Schema $schema, BulkAction $action, UpdateClubMember $updateMember): void {
+                        try {
+                            $updateMember->setJoiningDateForStaff($records->modelKeys(), $data['joined_at'], auth()->user());
+                        } catch (ValidationException $exception) {
+                            throw ValidationException::withMessages([
+                                $schema->getStatePath().'.joined_at' => $exception->errors()['joined_at'],
+                            ]);
+                        }
+
+                        $action->success();
+                    }),
+            ])
             ->recordActions([
                 ActionGroup::make([
                     ViewAction::make()->icon('heroicon-o-eye'),
