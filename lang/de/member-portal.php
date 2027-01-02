@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'staff_login_hint' => 'Mit einem Vereinskonto meldest du dich im Mitgliederportal mit deinem Sona-Namen an.',
+    'staff_login_link' => 'Zum Vereinslogin',
     'ui' => [
         'birth_date_format' => 'TT.MM.JJJJ',
         'required_fields' => 'Mit * gekennzeichnete Felder sind Pflichtfelder.',
@@ -51,6 +53,9 @@ return [
             'passkeys_unavailable' => 'Für Passkeys brauchst du einen kompatiblen Browser und eine sichere Verbindung.',
             'passkey_name' => 'Passkey-Name',
             'add_passkey' => 'Passkey hinzufügen',
+            'open_passkey_prompt' => 'Geräte-Dialog öffnen',
+            'passkey_registration_busy' => 'Bestätige die Einrichtung im Geräte-Dialog.',
+            'passkey_registration_failed' => 'Die Passkey-Einrichtung wurde abgebrochen oder konnte nicht gestartet werden. Bitte versuche es erneut.',
             'remove_passkey' => 'Entfernen',
             'passkey_added' => 'Passkey hinzugefügt.',
             'authenticator' => 'Authenticator-App (2FA)',
@@ -93,6 +98,13 @@ return [
     'send_invitation' => 'Zugangsdaten senden',
     'resend_access' => 'Zugangsdaten erneut senden',
     'reset_access' => 'Zugang zurücksetzen',
+    'bulk_send_access' => 'Zugangsdaten an Auswahl senden',
+    'bulk_send_access_description' => 'Aktive Mitglieder mit gültiger E-Mail-Adresse erhalten einen Aktivierungslink oder die Anmeldedaten für ihren bestehenden Zugang.',
+    'bulk_reset_access' => 'Zugang für Auswahl zurücksetzen',
+    'bulk_reset_access_description' => 'Bei aktiven Mitgliedern mit eingerichtetem Zugang und gültiger E-Mail-Adresse werden das bisherige Passwort und bestehende Sitzungen ungültig. Die Mitglieder erhalten einen neuen Aktivierungslink.',
+    'bulk_access_queued' => '{1} Eingeplant für ein Mitglied|[2,*] Eingeplant für :count Mitglieder',
+    'bulk_access_none_queued' => 'Keine Aufträge eingeplant',
+    'bulk_access_incomplete' => 'Übersprungene Mitglieder: :skipped. Fehler beim Einplanen: :failed.',
     'reset_access_description' => 'Das bisherige Passwort und bestehende Mitgliedersitzungen werden ungültig. Das Mitglied erhält einen neuen Aktivierungslink zur Vergabe eines Passworts.',
     'access_reset' => 'Der Zugang wurde zurückgesetzt und der Aktivierungslink versendet.',
     'invitation_unavailable' => 'Für dieses Mitglied kann keine Einladung versendet werden. Prüfe den Zugangsstatus und die E-Mail-Adresse.',

@@ -23,7 +23,10 @@ export async function requestPasskey(options, register = false) {
     }
 
     const credential = register
-        ? await navigator.credentials.create({ publicKey })
+        ? await navigator.credentials.create({
+            publicKey,
+            signal: globalThis.AbortSignal?.timeout?.(publicKey.timeout ?? 60_000),
+        })
         : await navigator.credentials.get({ publicKey })
 
     const result = {

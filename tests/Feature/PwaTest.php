@@ -2,7 +2,9 @@
 
 use App\Services\PwaConfiguration;
 use App\Settings\GeneralSettings;
+use App\Settings\ThemeSettings;
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\Storage;
 
 test('exposes installation metadata and service worker registration in the app panel', function () {
     $appPanel = Filament::getPanel('app');
@@ -42,6 +44,64 @@ test('ships an installable manifest with matching app icons and a reachable star
     }
 
     $this->get($manifest['start_url'])->assertRedirect(Filament::getPanel('app')->getLoginUrl());
+});
+
+test('serves the configured site icon as square installation PNGs', function (string $format, int $height) {
+    config(['filesystems.default' => 'site-assets']);
+    $disk = Storage::fake('site-assets');
+    $path = "site_icon/custom.{$format}";
+    $source = new Imagick;
+    $source->newImage(32, $height, '#cc3300', $format);
+    $disk->put($path, $source->getImageBlob());
+    ThemeSettings::fake(['favicon' => $path]);
+
+    $manifest = $this->get(route('pwa.manifest'))->assertOk()->json();
+    foreach ([192, 512] as $index => $size) {
+        $icon = $manifest['icons'][$index];
+        expect($icon['src'])->toStartWith("/pwa/icon-{$size}.png?v=")
+            ->and($icon['sizes'])->toBe("{$size}x{$size}");
+
+        $response = $this->get($icon['src'])->assertOk()->assertHeader('Content-Type', 'image/png');
+        $preview = new Imagick;
+        $preview->readImageBlob($response->getContent());
+        expect($preview->getImageWidth())->toBe($size)
+            ->and($preview->getImageHeight())->toBe($size)
+            ->and($preview->getImagePixelColor(intdiv($size, 2), intdiv($size, 2))->getColor()['r'])->toBe(204);
+        if ($format === 'png') {
+            expect($preview->getImagePixelColor(0, 0)->getColor()['a'])->toBe(0);
+        }
+    }
+
+    Filament::setCurrentPanel(Filament::getPanel('app'));
+    expect(view('components.pwa')->render())->toContain('rel="apple-touch-icon" href="'.$manifest['icons'][0]['src'].'"');
+})->with([
+    'rectangular PNG' => ['png', 16],
+    'ICO' => ['ico', 32],
+]);
+
+test('changes the installation icon URL when the site icon is replaced and restores the defaults when removed', function () {
+    $theme = ThemeSettings::fake(['favicon' => 'site_icon/previous.png']);
+    $firstUrl = $this->get(route('pwa.manifest'))->assertOk()->json('icons.0.src');
+
+    $theme->favicon = 'site_icon/replacement.png';
+    $secondUrl = $this->get(route('pwa.manifest'))->assertOk()->json('icons.0.src');
+    expect($secondUrl)->not->toBe($firstUrl);
+
+    $theme->favicon = null;
+    $this->get(route('pwa.manifest'))->assertOk()
+        ->assertJsonPath('icons.0.src', '/images/pwa-192.png')
+        ->assertJsonPath('icons.1.src', '/images/pwa-512.png');
+});
+
+test('serves the standard PNG if the configured icon file is unavailable', function () {
+    config(['filesystems.default' => 'site-assets']);
+    Storage::fake('site-assets');
+    ThemeSettings::fake(['favicon' => 'site_icon/missing.png']);
+
+    $icon = $this->get(route('pwa.manifest'))->assertOk()->json('icons.0.src');
+    $response = $this->get($icon)->assertOk()->assertHeader('Content-Type', 'image/png');
+
+    expect($response->baseResponse->getFile()->getPathname())->toBe(public_path('images/pwa-192.png'));
 });
 
 test('uses the configured portal name and requested language in the installation manifest', function (string $locale, string $description) {

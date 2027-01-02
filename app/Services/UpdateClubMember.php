@@ -34,7 +34,7 @@ class UpdateClubMember
             $members = ClubMember::query()->orderBy('id')->lockForUpdate()->findOrFail($memberIds);
 
             foreach ($members as $member) {
-                Gate::forUser($actor)->authorize('update', $member);
+                Gate::forUser($actor)->authorize('bulkSetJoiningDate', $member);
 
                 if ($member->birth_date !== null && $joiningDate < $member->birth_date->toDateString()) {
                     throw ValidationException::withMessages([

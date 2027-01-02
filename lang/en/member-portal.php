@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'staff_login_hint' => 'If you have a club account, sign in to the member portal with your Sona name.',
+    'staff_login_link' => 'Go to member sign-in',
     'ui' => [
         'birth_date_format' => 'YYYY-MM-DD',
         'required_fields' => 'Fields marked with * are required.',
@@ -51,6 +53,9 @@ return [
             'passkeys_unavailable' => 'Passkeys require a compatible browser and a secure connection.',
             'passkey_name' => 'Passkey name',
             'add_passkey' => 'Add passkey',
+            'open_passkey_prompt' => 'Open device prompt',
+            'passkey_registration_busy' => 'Confirm setup in your device prompt.',
+            'passkey_registration_failed' => 'Passkey setup was cancelled or could not be started. Please try again.',
             'remove_passkey' => 'Remove',
             'passkey_added' => 'Passkey added.',
             'authenticator' => 'Authenticator app (2FA)',
@@ -92,6 +97,13 @@ return [
     'send_invitation' => 'Send login details',
     'resend_access' => 'Resend login details',
     'reset_access' => 'Reset member access',
+    'bulk_send_access' => 'Send access details to selected members',
+    'bulk_send_access_description' => 'Active members with a valid email address receive an activation link or sign-in details for their existing account.',
+    'bulk_reset_access' => 'Reset access for selected members',
+    'bulk_reset_access_description' => 'Active members with an existing login and a valid email address lose their current password and sessions. They receive a new activation link.',
+    'bulk_access_queued' => '{1} Queued for one member|[2,*] Queued for :count members',
+    'bulk_access_none_queued' => 'No jobs queued',
+    'bulk_access_incomplete' => 'Skipped members: :skipped. Queueing failures: :failed.',
     'reset_access_description' => 'The current password and existing member sessions will be revoked. The member will receive a new activation link to set a password.',
     'access_reset' => 'Member access was reset and an activation link was sent.',
     'invitation_unavailable' => 'An invitation could not be sent. Check the account status and email address.',

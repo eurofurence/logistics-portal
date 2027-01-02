@@ -32,7 +32,7 @@ class SendClubMemberMessage implements ShouldBeEncrypted, ShouldQueue
         $member = ClubMember::find($this->memberId);
         $staff = User::find($this->staffId);
 
-        if ($member === null || $staff === null || $staff->locked || Gate::forUser($staff)->denies('sendEmail', $member)) {
+        if ($member === null || $staff === null || $staff->locked || Gate::forUser($staff)->denies('bulkSendEmail', $member)) {
             return;
         }
 

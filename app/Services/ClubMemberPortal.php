@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 use SensitiveParameter;
 use Throwable;
 
@@ -62,40 +63,7 @@ class ClubMemberPortal
             Gate::forUser($actor)->authorize('sendPortalInvitation', $member);
             abort_unless($member->canUsePortal(), 403);
 
-            $account = $member->portalAccount()->first();
-
-            if (blank($member->email)) {
-                throw ValidationException::withMessages(['invitation' => __('member-portal.invitation_unavailable')]);
-            }
-
-            if ($account?->password !== null) {
-                try {
-                    Mail::to($member->email)->locale(app(GeneralSettings::class)->default_locale)
-                        ->send(new ClubMemberPortalLink('access', route('member-portal.login'), $member->sona_name));
-                } catch (Throwable $exception) {
-                    Log::warning('Club member access email delivery failed', ['exception' => $exception::class]);
-
-                    return false;
-                }
-
-                ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_SENT, $actor);
-
-                return true;
-            }
-
-            if ($account === null) {
-                $account = $member->portalAccount()->create(['login_id' => (string) Str::uuid()]);
-                ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCOUNT_CREATED, $actor);
-            }
-            [$token, $secret] = $this->issue($member, $account, ClubMemberToken::ACTIVATION, $member->email, 48 * 60);
-
-            if (! $this->send($token, $secret, $member->sona_name)) {
-                return false;
-            }
-
-            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACTIVATION_SENT, $actor);
-
-            return true;
+            return $this->sendInvitation($member, $actor);
         });
     }
 
@@ -105,24 +73,90 @@ class ClubMemberPortal
             $member = ClubMember::withTrashed()->lockForUpdate()->findOrFail($record->id);
             Gate::forUser($actor)->authorize('sendPortalInvitation', $member);
             abort_unless($member->canUsePortal(), 403);
-            $account = $member->portalAccount()->lockForUpdate()->first();
 
-            if ($account?->password === null || blank($member->email)) {
-                throw ValidationException::withMessages(['invitation' => __('member-portal.invitation_unavailable')]);
-            }
-
-            $account->tokens()->delete();
-            $account->password = null;
-            $account->session_version++;
-            $account->save();
-            [$token, $secret] = $this->issue($member, $account, ClubMemberToken::ACTIVATION, $member->email, 48 * 60);
-
-            if (! $this->send($token, $secret, $member->sona_name)) {
-                throw ValidationException::withMessages(['invitation' => __('members.mail_failed')]);
-            }
-
-            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_RESET, $actor);
+            $this->resetMemberAccess($member, $actor, $member->portalAccount()->lockForUpdate()->first());
         });
+    }
+
+    public function sendBulkAccess(int $memberId, User $actor, string $recipient, ?int $resetSessionVersion): void
+    {
+        DB::transaction(function () use ($memberId, $actor, $recipient, $resetSessionVersion): void {
+            $member = ClubMember::query()->lockForUpdate()->find($memberId);
+            $ability = $resetSessionVersion === null ? 'bulkSendPortalInvitation' : 'bulkResetPortalAccess';
+            if ($member === null || $member->email !== $recipient || Gate::forUser($actor)->denies($ability, $member)) {
+                return;
+            }
+
+            if ($resetSessionVersion === null) {
+                if (! $this->sendInvitation($member, $actor)) {
+                    throw new RuntimeException(__('members.mail_failed'));
+                }
+
+                return;
+            }
+
+            $account = $member->portalAccount()->lockForUpdate()->first();
+            if ($account?->password !== null && $account->session_version === $resetSessionVersion) {
+                $this->resetMemberAccess($member, $actor, $account);
+            }
+        });
+    }
+
+    private function sendInvitation(ClubMember $member, User $actor): bool
+    {
+        $account = $member->portalAccount()->first();
+
+        if (blank($member->email)) {
+            throw ValidationException::withMessages(['invitation' => __('member-portal.invitation_unavailable')]);
+        }
+
+        if ($account?->password !== null) {
+            try {
+                Mail::to($member->email)->locale(app(GeneralSettings::class)->default_locale)
+                    ->send(new ClubMemberPortalLink('access', route('member-portal.login'), $member->sona_name));
+            } catch (Throwable $exception) {
+                Log::warning('Club member access email delivery failed', ['exception' => $exception::class]);
+
+                return false;
+            }
+
+            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_SENT, $actor);
+
+            return true;
+        }
+
+        if ($account === null) {
+            $account = $member->portalAccount()->create(['login_id' => (string) Str::uuid()]);
+            ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCOUNT_CREATED, $actor);
+        }
+        [$token, $secret] = $this->issue($member, $account, ClubMemberToken::ACTIVATION, $member->email, 48 * 60);
+
+        if (! $this->send($token, $secret, $member->sona_name)) {
+            return false;
+        }
+
+        ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACTIVATION_SENT, $actor);
+
+        return true;
+    }
+
+    private function resetMemberAccess(ClubMember $member, User $actor, ?ClubMemberAccount $account): void
+    {
+        if ($account?->password === null || blank($member->email)) {
+            throw ValidationException::withMessages(['invitation' => __('member-portal.invitation_unavailable')]);
+        }
+
+        $account->tokens()->delete();
+        $account->password = null;
+        $account->session_version++;
+        $account->save();
+        [$token, $secret] = $this->issue($member, $account, ClubMemberToken::ACTIVATION, $member->email, 48 * 60);
+
+        if (! $this->send($token, $secret, $member->sona_name)) {
+            throw ValidationException::withMessages(['invitation' => __('members.mail_failed')]);
+        }
+
+        ClubMemberChange::recordEvent($member, ClubMemberChange::PORTAL_ACCESS_RESET, $actor);
     }
 
     public function requiresResetEmail(string $loginId): bool

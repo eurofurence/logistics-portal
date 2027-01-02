@@ -94,7 +94,7 @@ class SendClubMemberEmail
     {
         return BulkAction::make('sendBulkEmail')
             ->label(__('members.send_bulk_email'))->icon('heroicon-o-envelope')
-            ->authorize(fn (): bool => Auth::user()->can('send-email-ClubMember'))
+            ->authorize(fn (): bool => Gate::allows('bulkSendEmail', ClubMember::class))
             ->databaseTransaction(false)
             ->chunkSelectedRecords()
             ->deselectRecordsAfterCompletion()
@@ -113,7 +113,7 @@ class SendClubMemberEmail
 
                 foreach ($records as $member) {
                     $email = trim($member->email ?? '');
-                    if (Gate::forUser($staff)->denies('sendEmail', $member)
+                    if (Gate::forUser($staff)->denies('bulkSendEmail', $member)
                         || Validator::make(['email' => $email], ['email' => ['required', 'email', 'max:255']])->fails()) {
                         $skipped++;
 

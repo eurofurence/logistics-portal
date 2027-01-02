@@ -82,6 +82,8 @@ class ManageLogin extends SettingsPage
                     ->helperText(__('settings.two_factor_help')),
                 Toggle::make('passkeys_enabled')->label(__('settings.passkeys_enabled'))
                     ->helperText(__('settings.passkeys_help')),
+                Toggle::make('member_portal_login_hint')->label(__('settings.member_portal_login_hint'))
+                    ->helperText(__('settings.member_portal_login_hint_help')),
             ]),
         ]);
     }

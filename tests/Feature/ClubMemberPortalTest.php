@@ -1,13 +1,16 @@
 <?php
 
 use App\Actions\FindClubMemberPasskey;
+use App\Filament\Admin\Pages\ManageLogin;
 use App\Filament\Admin\Pages\ManageTheme;
 use App\Filament\App\Resources\ClubMembers\Pages\EditClubMember;
 use App\Filament\App\Resources\ClubMembers\Pages\ListClubMembers;
 use App\Filament\App\Resources\ClubMembers\Pages\ViewClubMember;
 use App\Filament\App\Resources\ClubMembers\RelationManagers\ChangesRelationManager;
+use App\Filament\Pages\Auth\Login;
 use App\Http\Middleware\StartWebSession;
 use App\Http\Middleware\VerifyCsrfToken;
+use App\Jobs\SendBulkClubMemberPortalAccess;
 use App\Mail\ClubMemberPortalLink;
 use App\Models\ClubMember;
 use App\Models\ClubMemberAccount;
@@ -18,6 +21,7 @@ use App\Models\Permission;
 use App\Models\Role;
 use App\Models\User;
 use App\Notifications\ClubMemberProfileChanged;
+use App\Services\ClubMemberPortal;
 use App\Services\ClubMemberRegistration;
 use App\Settings\LoginSettings;
 use App\Settings\ThemeSettings;
@@ -33,6 +37,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
@@ -43,6 +48,44 @@ beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('app'));
     LoginSettings::fake(['whitelist_active' => false]);
     $this->withoutVite();
+});
+
+test('the app sign-in links to the member portal before and after a rejected club account sign-in', function (): void {
+    $account = ClubMemberAccount::factory()->create();
+    $link = 'href="'.route('member-portal.login').'"';
+
+    Livewire::test(Login::class)
+        ->assertSee(__('member-portal.staff_login_hint'))
+        ->assertSeeHtml($link)
+        ->fillForm(['email' => $account->member->email, 'password' => 'member-password-test'])
+        ->call('authenticate')
+        ->assertHasErrors('data.email')
+        ->assertSee(__('member-portal.staff_login_hint'))
+        ->assertSeeHtml($link);
+
+    $this->assertGuest('web');
+    $this->assertGuest(ClubMemberAccount::GUARD);
+});
+
+test('an admin can turn off the member sign-in hint on both sign-in pages', function (): void {
+    expect(app(LoginSettings::class)->member_portal_login_hint)->toBeTrue();
+    $admin = User::factory()->create();
+    $admin->givePermissionTo(
+        Permission::findOrCreate('access-adminpanel', 'web'),
+        Permission::findOrCreate('access-login-settings', 'web'),
+    );
+    Filament::setCurrentPanel(Filament::getPanel('admin'));
+    $this->actingAs($admin);
+
+    Livewire::test(ManageLogin::class)->fillForm(['member_portal_login_hint' => false])
+        ->call('save')->assertHasNoFormErrors();
+    expect(app(LoginSettings::class)->refresh()->member_portal_login_hint)->toBeFalse();
+
+    Auth::guard('web')->logout();
+    foreach (['app', 'admin'] as $panel) {
+        Filament::setCurrentPanel(Filament::getPanel($panel));
+        Livewire::test(Login::class)->assertDontSee(__('member-portal.staff_login_link'));
+    }
 });
 
 function memberPortalStaff(array $permissions = ['view-any', 'view', 'update']): User
@@ -62,6 +105,80 @@ function lastMemberPortalLink(string $purpose): string
 
     return Str::after($mail->url, '#token=');
 }
+
+test('bulk portal invitations activate new accounts and resend details for existing accounts', function (): void {
+    Queue::fake([SendBulkClubMemberPortalAccess::class]);
+    Mail::fake();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'bulk-send-portal-invitation']));
+    $new = ClubMember::factory()->create();
+    $existing = ClubMemberAccount::factory()->create()->member;
+    $departed = ClubMember::factory()->create(['left_at' => '2020-12-31']);
+
+    Livewire::test(ListClubMembers::class)->selectTableRecords([$new, $existing, $departed])
+        ->callAction(TestAction::make('bulkSendPortalInvitation')->table()->bulk())
+        ->assertNotified(trans_choice('member-portal.bulk_access_queued', 2));
+
+    Queue::pushed(SendBulkClubMemberPortalAccess::class)->each(fn (SendBulkClubMemberPortalAccess $job) => app()->call([$job, 'handle']));
+
+    Mail::assertSentCount(2);
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'activation' && $mail->hasTo($new->email));
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'access' && $mail->hasTo($existing->email));
+    expect($departed->portalAccount()->exists())->toBeFalse();
+});
+
+test('bulk reset invalidates an existing login and skips members whose access is not activated', function (): void {
+    Queue::fake([SendBulkClubMemberPortalAccess::class]);
+    Mail::fake();
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'bulk-reset-portal-access']));
+    $active = ClubMemberAccount::factory()->create()->refresh();
+    $pending = ClubMemberAccount::factory()->awaitingActivation()->create();
+    $previousVersion = $active->session_version;
+
+    Livewire::test(ListClubMembers::class)->selectTableRecords([$active->member, $pending->member])
+        ->callAction(TestAction::make('bulkResetPortalAccess')->table()->bulk())
+        ->assertNotified(trans_choice('member-portal.bulk_access_queued', 1));
+
+    $job = Queue::pushed(SendBulkClubMemberPortalAccess::class)->sole();
+    app()->call([$job, 'handle']);
+    app()->call([$job, 'handle']);
+
+    Mail::assertSentCount(1);
+    Mail::assertSent(ClubMemberPortalLink::class, fn (ClubMemberPortalLink $mail): bool => $mail->purpose === 'activation' && $mail->hasTo($active->member->email));
+    expect($active->refresh()->password)->toBeNull()
+        ->and($active->session_version)->toBe($previousVersion + 1);
+});
+
+test('portal bulk actions require their own permission', function (string $actionName, string $otherBulkPermission): void {
+    Queue::fake([SendBulkClubMemberPortalAccess::class]);
+    $this->actingAs(memberPortalStaff(['view-any', 'view', 'send-portal-invitation', $otherBulkPermission]));
+    $member = ClubMemberAccount::factory()->create()->member;
+    $action = TestAction::make($actionName)->table()->bulk();
+
+    Livewire::test(ListClubMembers::class)->selectTableRecords([$member])
+        ->assertActionHidden($action)->mountAction($action)->assertActionNotMounted();
+
+    Queue::assertNotPushed(SendBulkClubMemberPortalAccess::class);
+})->with([
+    'send' => ['bulkSendPortalInvitation', 'bulk-reset-portal-access'],
+    'reset' => ['bulkResetPortalAccess', 'bulk-send-portal-invitation'],
+]);
+
+test('queued portal access is skipped if the recipient or staff permission changes', function (string $change): void {
+    Mail::fake();
+    $staff = memberPortalStaff(['view-any', 'view', 'bulk-send-portal-invitation']);
+    $member = ClubMember::factory()->create();
+    $job = new SendBulkClubMemberPortalAccess($member->id, $staff->id, $member->email, null);
+
+    if ($change === 'email') {
+        $member->update(['email' => 'changed@example.com']);
+    } else {
+        $staff->revokePermissionTo('bulk-send-portal-invitation-ClubMember');
+    }
+    $job->handle(app(ClubMemberPortal::class));
+
+    Mail::assertNothingSent();
+    expect($member->portalAccount()->exists())->toBeFalse();
+})->with(['email', 'permission']);
 
 test('members confirm authenticator setup and can sign in using a single-use recovery code', function (): void {
     $account = ClubMemberAccount::factory()->create();
@@ -126,6 +243,7 @@ test('passkey setup requires the current password and removal is limited to the 
     $this->postJson($options, ['current_password' => 'incorrect'])->assertUnprocessable()->assertJsonValidationErrors('current_password');
     $this->postJson($options, ['current_password' => 'member-password-test'])->assertOk()
         ->assertJsonPath('user.name', $account->member->sona_name)
+        ->assertJsonPath('timeout', 60_000)
         ->assertJsonPath('authenticatorSelection.userVerification', 'required');
     $this->postJson(route('member-portal.security.passkeys.store'), ['name' => 'Invalid', 'credential' => '{}'])
         ->assertUnprocessable()->assertJsonValidationErrors('credential');

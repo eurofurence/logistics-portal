@@ -13,6 +13,8 @@ return [
     'empty_passkeys_description' => 'Füge dein erstes Gerät hinzu, um dich bequem ohne Passwort anzumelden.',
     'passkeys_enabled' => 'Passkey-Anmeldung aktivieren',
     'passkeys_help' => 'Erlaubt die Anmeldung mit einem registrierten Gerät. Unabhängig von der Zwei-Faktor-Authentifizierung.',
+    'member_portal_login_hint' => 'Hinweis zum Vereinslogin anzeigen',
+    'member_portal_login_hint_help' => 'Zeigt bei der App- und Admin-Anmeldung einen Link zum Mitgliederportal.',
     'two_factor_title' => 'Zwei-Faktor-Authentifizierung',
     'two_factor_description' => 'Schütze deine Passwort-Anmeldung mit einem zusätzlichen Code aus deiner Authenticator-App. Wiederherstellungscodes helfen dir, wenn du den Zugriff auf dein Gerät verlierst.',
     'two_factor_required' => 'Zwei-Faktor-Authentifizierung verpflichtend',

@@ -19,6 +19,7 @@ use App\Http\Middleware\StartWebSession;
 use App\Http\Middleware\UserIsLocked;
 use App\Http\Middleware\VerifyCsrfToken;
 use App\Models\ClubMemberToken;
+use App\Services\PwaConfiguration;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -27,6 +28,8 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/pwa/manifest.json', PwaManifestController::class)->name('pwa.manifest');
+Route::get('/pwa/icon-{size}.png', [PwaManifestController::class, 'icon'])
+    ->whereIn('size', PwaConfiguration::ICON_SIZES)->name('pwa.icon');
 Route::get('/branding/logo', BrandLogoController::class)->name('branding.logo');
 Route::get('/branding/member-login-logo', [BrandLogoController::class, 'memberLogin'])
     ->withoutMiddleware([UserIsLocked::class, CheckWhitelist::class])->name('branding.member-login-logo');
